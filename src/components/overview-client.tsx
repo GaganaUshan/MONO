@@ -986,83 +986,85 @@ export function OverviewClient() {
           </button>
         </div>
 
-        <nav className="sidebar-nav" aria-label="Main navigation">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const badge = navCounts[item.id];
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`nav-item ${activeView === item.id ? "active" : ""}`}
-                onClick={() => setActiveView(item.id)}
-                title={item.label}
-              >
-                <span className="nav-item-left">
-                  <Icon size={16} className="nav-icon" />
-                  {!sidebarCollapsed && (
-                    <span className="nav-item-label">{item.label}</span>
+        <div className="sidebar-scroll">
+          <nav className="sidebar-nav" aria-label="Main navigation">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const badge = navCounts[item.id];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-item ${activeView === item.id ? "active" : ""}`}
+                  onClick={() => setActiveView(item.id)}
+                  title={item.label}
+                >
+                  <span className="nav-item-left">
+                    <Icon size={16} className="nav-icon" />
+                    {!sidebarCollapsed && (
+                      <span className="nav-item-label">{item.label}</span>
+                    )}
+                  </span>
+                  {!sidebarCollapsed && typeof badge === "number" && badge > 0 && (
+                    <span className="nav-badge">{badge}</span>
                   )}
-                </span>
-                {!sidebarCollapsed && typeof badge === "number" && badge > 0 && (
-                  <span className="nav-badge">{badge}</span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+                </button>
+              );
+            })}
+          </nav>
 
-        {!sidebarCollapsed && (
-          <>
-            <div className="sidebar-section-label">
-              <span>Spaces</span>
-              <button
-                type="button"
-                className="btn-icon"
-                style={{ padding: 3 }}
-                onClick={() => setActiveView("spaces")}
-                aria-label="Manage spaces"
-                title="Manage spaces"
-              >
-                <Plus size={13} />
-              </button>
-            </div>
+          {!sidebarCollapsed && (
+            <>
+              <div className="sidebar-section-label">
+                <span>Spaces</span>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  style={{ padding: 3 }}
+                  onClick={() => setActiveView("spaces")}
+                  aria-label="Manage spaces"
+                  title="Manage spaces"
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
 
-            <div className="sidebar-spaces">
-              {spaces.map((space) => {
-                const count = activeTasks.filter(
-                  (t) => t.spaceId === space.id && t.status !== "completed"
-                ).length;
-                const isSelected =
-                  activeView === "spaces" && selectedSpaceId === space.id;
-                return (
-                  <button
-                    key={space.id}
-                    type="button"
-                    className={`nav-item ${isSelected ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedSpaceId(space.id);
-                      setActiveView("spaces");
-                    }}
-                  >
-                    <span className="nav-item-left">
-                      <span
-                        className="space-dot"
-                        style={{
-                          background: isSelected
-                            ? "var(--accent)"
-                            : "var(--muted)",
-                        }}
-                      />
-                      <span className="nav-item-label">{space.name}</span>
-                    </span>
-                    <span className="nav-badge">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </>
-        )}
+              <div className="sidebar-spaces">
+                {spaces.map((space) => {
+                  const count = activeTasks.filter(
+                    (t) => t.spaceId === space.id && t.status !== "completed"
+                  ).length;
+                  const isSelected =
+                    activeView === "spaces" && selectedSpaceId === space.id;
+                  return (
+                    <button
+                      key={space.id}
+                      type="button"
+                      className={`nav-item ${isSelected ? "active" : ""}`}
+                      onClick={() => {
+                        setSelectedSpaceId(space.id);
+                        setActiveView("spaces");
+                      }}
+                    >
+                      <span className="nav-item-left">
+                        <span
+                          className="space-dot"
+                          style={{
+                            background: isSelected
+                              ? "var(--accent)"
+                              : "var(--muted)",
+                          }}
+                        />
+                        <span className="nav-item-label">{space.name}</span>
+                      </span>
+                      <span className="nav-badge">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
 
         <div className="sidebar-footer">
           {!sidebarCollapsed && (

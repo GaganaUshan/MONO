@@ -427,7 +427,7 @@ a:focus-visible {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 .sidebar-header {
@@ -435,11 +435,43 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  margin-right: -4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-border);
 }
 
 .sidebar-nav {
   display: grid;
-  gap: 4px;
+  gap: 3px;
 }
 
 .sidebar-section-label {
@@ -459,7 +491,7 @@ a:focus-visible {
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  padding: 9px 11px;
+  padding: 8px 11px;
   border-radius: 10px;
   display: flex;
   align-items: center;
@@ -515,11 +547,10 @@ a:focus-visible {
 }
 
 .sidebar-spaces {
-  flex: 1;
-  overflow-y: auto;
   display: grid;
   align-content: start;
   gap: 2px;
+  padding-bottom: 8px;
 }
 
 .space-dot {
@@ -531,10 +562,11 @@ a:focus-visible {
 }
 
 .sidebar-footer {
+  flex-shrink: 0;
   border-top: 1px solid var(--line);
-  padding-top: 14px;
+  padding-top: 12px;
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
 .user-pill {
