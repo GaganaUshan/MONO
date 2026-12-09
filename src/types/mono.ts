@@ -78,6 +78,7 @@ export interface Task {
 
 export interface UserPreferences {
   theme: ThemeMode;
+  accentColor?: string;
   compactMode: boolean;
   defaultPriority: TaskPriority;
   defaultReminderMinutes: number | null;
@@ -90,6 +91,7 @@ export interface UserPreferences {
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   theme: "dark",
+  accentColor: "#d7ff5f",
   compactMode: false,
   defaultPriority: "medium",
   defaultReminderMinutes: 10,

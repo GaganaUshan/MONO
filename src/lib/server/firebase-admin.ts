@@ -250,6 +250,33 @@ export async function fsSetDoc(
   }
 }
 
+export async function fsPatchFields(
+  docPath: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const token = await getAdminAccessToken();
+  const fields: Record<string, FsValue> = {};
+  const maskParams = new URLSearchParams();
+  for (const [k, v] of Object.entries(data)) {
+    if (v !== undefined) {
+      fields[k] = toFsValue(v);
+      maskParams.append("updateMask.fieldPaths", k);
+    }
+  }
+  const url = `${docBaseUrl(docPath)}?${maskParams.toString()}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ fields }),
+  });
+  if (!res.ok) {
+    throw new Error(`Firestore patch failed (${res.status}): ${await res.text()}`);
+  }
+}
+
 export async function fsCreateDoc(
   collectionPath: string,
   data: Record<string, unknown>

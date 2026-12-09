@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   onAuthStateChanged,
@@ -40,6 +40,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sparkles,
@@ -47,6 +48,7 @@ import {
 } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 import { formatFirebaseError } from "@/lib/firebase-errors";
+import { applyAccentVariables } from "@/lib/theme-utils";
 import {
   addDaysKey,
   currentMonthKey,
@@ -54,11 +56,13 @@ import {
   getUpcomingBucket,
   isTaskOverdue,
   nextRecurrenceDateKey,
+  timestampToIso,
   todayKey,
   UpcomingBucket,
 } from "@/lib/date-utils";
 import {
   DEFAULT_PREFERENCES,
+  GoogleIntegrationStatus,
   MonoBackupPayload,
   NavView,
   PRIORITY_LABELS,
@@ -168,6 +172,13 @@ export function OverviewClient() {
   const [dataError, setDataError] = useState("");
   const [verificationSent, setVerificationSent] = useState(false);
 
+  // Google Calendar Top-Bar Sync State
+  const [googleStatus, setGoogleStatus] =
+    useState<GoogleIntegrationStatus | null>(null);
+  const [syncingCalendar, setSyncingCalendar] = useState(false);
+  const [pendingDeleteSync, setPendingDeleteSync] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   const seededSpacesRef = useRef(false);
 
   const showToast = (type: "success" | "error", text: string) => {
@@ -201,16 +212,57 @@ export function OverviewClient() {
     }
   }, []);
 
-  // Theme application
+  // Theme & custom accent color application
   useEffect(() => {
     const root = document.documentElement;
+    let resolved: "dark" | "light" = "dark";
     if (preferences.theme === "system") {
-      const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      root.dataset.theme = dark ? "dark" : "light";
+      resolved = window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
     } else {
-      root.dataset.theme = preferences.theme;
+      resolved = preferences.theme;
     }
-  }, [preferences.theme]);
+    root.dataset.theme = resolved;
+    applyAccentVariables(root, preferences.accentColor, resolved);
+  }, [preferences.theme, preferences.accentColor]);
+
+  // Press "/" anywhere outside inputs to jump to Search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "/" &&
+        document.activeElement?.tagName !== "INPUT" &&
+        document.activeElement?.tagName !== "TEXTAREA" &&
+        document.activeElement?.tagName !== "SELECT"
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const refreshGoogleStatus = useCallback(async (currentUser: User) => {
+    try {
+      const token = await currentUser.getIdToken();
+      const res = await fetch("/api/integrations/google/status", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as GoogleIntegrationStatus;
+      setGoogleStatus(data);
+    } catch {
+      // Non-blocking background check
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    refreshGoogleStatus(user);
+  }, [user, refreshGoogleStatus]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (current) => {
@@ -601,9 +653,48 @@ export function OverviewClient() {
   const handleDeleteTask = async (task: Task) => {
     try {
       await deleteDoc(doc(db, "users", user.uid, "tasks", task.id));
+      if (task.googleEventId && googleStatus?.connected) {
+        setPendingDeleteSync((n) => n + 1);
+      }
       showToast("success", `Deleted "${task.title}".`);
     } catch (err) {
       showToast("error", formatFirebaseError(err));
+    }
+  };
+
+  const handleQuickCalendarSync = async () => {
+    if (!googleStatus?.connected) {
+      setActiveView("settings");
+      return;
+    }
+    setSyncingCalendar(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/integrations/google/sync", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ timezone: preferences.timezone }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Sync failed.");
+      setPendingDeleteSync(0);
+      await refreshGoogleStatus(user);
+      showToast(
+        "success",
+        `Calendar synced: ${data.log.pushed} pushed, ${data.log.pulled} pulled${
+          data.log.deleted ? `, ${data.log.deleted} removed` : ""
+        }.`
+      );
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Calendar sync failed."
+      );
+    } finally {
+      setSyncingCalendar(false);
     }
   };
 
@@ -839,6 +930,26 @@ export function OverviewClient() {
     showCompletedInGrouped ? true : t.status !== "completed"
   );
 
+  const pendingSyncCount = useMemo(() => {
+    if (!googleStatus?.connected) return 0;
+    const lastSyncMs = googleStatus.lastSyncAt
+      ? new Date(googleStatus.lastSyncAt).getTime()
+      : 0;
+    let count = pendingDeleteSync;
+    for (const t of activeTasks) {
+      if (!t.dueDate) continue;
+      if (!t.googleEventId) {
+        count++;
+        continue;
+      }
+      const updatedIso = timestampToIso(t.updatedAt);
+      if (updatedIso && lastSyncMs && new Date(updatedIso).getTime() > lastSyncMs + 2000) {
+        count++;
+      }
+    }
+    return count;
+  }, [googleStatus, activeTasks, pendingDeleteSync]);
+
   const userInitial = (user.displayName || user.email || "M")[0].toUpperCase();
 
   return (
@@ -981,15 +1092,52 @@ export function OverviewClient() {
             <MonoLogo size={34} />
             <span className="brand">MONO</span>
           </div>
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{ padding: "6px 10px", fontSize: 12 }}
-            onClick={handleSignOut}
-          >
-            <LogOut size={13} />
-            Sign out
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              type="button"
+              className={`sync-pill-btn ${
+                pendingSyncCount > 0 ? "needs-sync" : ""
+              } ${googleStatus?.connected ? "is-connected" : ""}`}
+              style={{ padding: "6px 10px", fontSize: 12 }}
+              onClick={handleQuickCalendarSync}
+              disabled={syncingCalendar}
+              title={
+                googleStatus?.connected
+                  ? pendingSyncCount > 0
+                    ? `${pendingSyncCount} change(s) need sync with Google Calendar`
+                    : "Google Calendar synced — tap to sync now"
+                  : "Connect Google Calendar"
+              }
+            >
+              {googleStatus?.connected && (
+                <span
+                  className={`sync-status-dot ${
+                    pendingSyncCount > 0 ? "pulse" : ""
+                  }`}
+                />
+              )}
+              <RefreshCw
+                size={13}
+                className={syncingCalendar ? "spin" : ""}
+              />
+              {syncingCalendar
+                ? "Syncing"
+                : !googleStatus?.connected
+                  ? "Calendar"
+                  : pendingSyncCount > 0
+                    ? `Sync (${pendingSyncCount})`
+                    : "Synced"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: "6px 10px", fontSize: 12 }}
+              onClick={handleSignOut}
+            >
+              <LogOut size={13} />
+              Sign out
+            </button>
+          </div>
         </div>
         <nav className="mobile-nav-scroll" aria-label="Mobile secondary navigation">
           {NAV_ITEMS.map((item) => {
@@ -1027,12 +1175,55 @@ export function OverviewClient() {
           </div>
 
           <div className="topline-actions">
+            <button
+              type="button"
+              className={`sync-pill-btn ${
+                pendingSyncCount > 0 ? "needs-sync" : ""
+              } ${googleStatus?.connected ? "is-connected" : ""}`}
+              onClick={handleQuickCalendarSync}
+              disabled={syncingCalendar}
+              title={
+                googleStatus?.connected
+                  ? googleStatus.lastSyncAt
+                    ? `Last synced ${new Date(googleStatus.lastSyncAt).toLocaleString()}`
+                    : "Connected — click to run first sync"
+                  : "Connect Google Calendar in Settings"
+              }
+            >
+              {googleStatus?.connected ? (
+                <span
+                  className={`sync-status-dot ${
+                    pendingSyncCount > 0 ? "pulse" : ""
+                  }`}
+                />
+              ) : (
+                <CalendarDays size={14} />
+              )}
+              <RefreshCw
+                size={13}
+                className={syncingCalendar ? "spin" : ""}
+              />
+              <span>
+                {syncingCalendar
+                  ? "Syncing…"
+                  : !googleStatus?.connected
+                    ? "Connect Calendar"
+                    : pendingSyncCount > 0
+                      ? "Sync required"
+                      : "Calendar synced"}
+              </span>
+              {googleStatus?.connected && pendingSyncCount > 0 && (
+                <span className="sync-count-badge">{pendingSyncCount}</span>
+              )}
+            </button>
+
             <div className="search-box">
               <Search size={14} />
               <input
+                ref={searchInputRef}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search tasks…"
+                placeholder="Search tasks… (/)"
                 aria-label="Search tasks"
               />
               {searchQuery && (
@@ -1133,23 +1324,25 @@ export function OverviewClient() {
                       ))}
                     </select>
 
-                    <input
-                      type="date"
-                      className="date-pill"
-                      value={quickDueDate}
-                      onChange={(e) => setQuickDueDate(e.target.value)}
-                      title="Scheduled date"
-                      aria-label="Scheduled date"
-                    />
+                    <label className="date-field-pill">
+                      <span>Schedule</span>
+                      <input
+                        type="date"
+                        value={quickDueDate}
+                        onChange={(e) => setQuickDueDate(e.target.value)}
+                        aria-label="Scheduled date"
+                      />
+                    </label>
 
-                    <input
-                      type="date"
-                      className="date-pill"
-                      value={quickDeadline}
-                      onChange={(e) => setQuickDeadline(e.target.value)}
-                      title="Hard deadline (optional)"
-                      aria-label="Hard deadline"
-                    />
+                    <label className="date-field-pill">
+                      <span>Deadline</span>
+                      <input
+                        type="date"
+                        value={quickDeadline}
+                        onChange={(e) => setQuickDeadline(e.target.value)}
+                        aria-label="Hard deadline"
+                      />
+                    </label>
                   </div>
                 </form>
               </div>
@@ -1688,7 +1881,11 @@ export function OverviewClient() {
               await sendPasswordResetEmail(auth, user.email);
               showToast("success", `Password reset link sent to ${user.email}.`);
             }}
-            onAfterCalendarSync={(msg) => showToast("success", msg)}
+            onAfterCalendarSync={(msg) => {
+              setPendingDeleteSync(0);
+              showToast("success", msg);
+            }}
+            onGoogleStatusUpdate={setGoogleStatus}
           />
         )}
       </section>

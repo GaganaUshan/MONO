@@ -12,6 +12,7 @@ import {
   fsDeleteDoc,
   fsGetDoc,
   fsListCollection,
+  fsPatchFields,
   fsSetDoc,
 } from "./firebase-admin";
 
@@ -432,11 +433,35 @@ export async function runTwoWayCalendarSync(
   const mappingByTask = new Map(mappings.map((m) => [m.id, m]));
   const mappingByEvent = new Map(mappings.map((m) => [m.googleEventId, m]));
   const taskById = new Map(tasks.map((t) => [t.id, t]));
+  const taskByGoogleEventId = new Map(
+    tasks
+      .filter((t) => typeof t.googleEventId === "string" && t.googleEventId)
+      .map((t) => [t.googleEventId as string, t])
+  );
+  const justPushedEventIds = new Set<string>();
 
   let pushed = 0;
   let pulled = 0;
   let deleted = 0;
   const conflicts: SyncConflict[] = [...(integration.conflicts || [])];
+
+  // 0. Clean up Google events for MONO tasks that were deleted locally
+  for (const mapping of mappings) {
+    if (!taskById.has(mapping.id) && !mapping.deletedInGoogle) {
+      await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(mapping.calendarId || calendarId)}/events/${encodeURIComponent(mapping.googleEventId)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      ).catch(() => null);
+      await fsDeleteDoc(mappingDocPath(uid, mapping.id));
+      mappingByTask.delete(mapping.id);
+      mappingByEvent.delete(mapping.googleEventId);
+      justPushedEventIds.add(mapping.googleEventId);
+      deleted++;
+    }
+  }
 
   // 1. MONO -> Google: push scheduled non-archived tasks
   for (const task of tasks) {
@@ -444,7 +469,11 @@ export async function runTwoWayCalendarSync(
     const mapping = mappingByTask.get(task.id);
 
     if (!mapping) {
-      if (task.syncSource === "google" && task.googleEventId) continue;
+      if (task.googleEventId) {
+        // Already linked to a Google event (e.g., imported previously)
+        justPushedEventIds.add(task.googleEventId);
+        continue;
+      }
       const res = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events`,
         {
@@ -458,19 +487,36 @@ export async function runTwoWayCalendarSync(
       );
       if (res.ok) {
         const created = (await res.json()) as GoogleEvent;
-        await fsSetDoc(mappingDocPath(uid, task.id), {
+        const newMapping: CalendarMapping & { id: string } = {
+          id: task.id,
           taskId: task.id,
           googleEventId: created.id,
           calendarId,
           etag: created.etag || "",
           lastTaskUpdatedAt: String(task.updatedAt || new Date().toISOString()),
           lastGoogleUpdatedAt: created.updated || new Date().toISOString(),
+        };
+        await fsSetDoc(mappingDocPath(uid, task.id), {
+          taskId: newMapping.taskId,
+          googleEventId: newMapping.googleEventId,
+          calendarId: newMapping.calendarId,
+          etag: newMapping.etag,
+          lastTaskUpdatedAt: newMapping.lastTaskUpdatedAt,
+          lastGoogleUpdatedAt: newMapping.lastGoogleUpdatedAt,
         });
-        await fsSetDoc(`users/${uid}/tasks/${task.id}`, {
+        await fsPatchFields(`users/${uid}/tasks/${task.id}`, {
+          googleEventId: created.id,
+          googleCalendarId: calendarId,
+        });
+        // Update in-memory maps so Step 2 never creates a duplicate task
+        mappingByTask.set(task.id, newMapping);
+        mappingByEvent.set(created.id, newMapping);
+        taskByGoogleEventId.set(created.id, {
           ...task,
           googleEventId: created.id,
           googleCalendarId: calendarId,
         });
+        justPushedEventIds.add(created.id);
         pushed++;
       }
       continue;
@@ -493,12 +539,23 @@ export async function runTwoWayCalendarSync(
       );
       if (res.ok) {
         const updated = (await res.json()) as GoogleEvent;
-        await fsSetDoc(mappingDocPath(uid, task.id), {
+        const updatedMapping = {
           ...mapping,
           etag: updated.etag || mapping.etag || "",
           lastTaskUpdatedAt: taskUpdated,
           lastGoogleUpdatedAt: updated.updated || new Date().toISOString(),
+        };
+        await fsSetDoc(mappingDocPath(uid, task.id), {
+          taskId: updatedMapping.taskId,
+          googleEventId: updatedMapping.googleEventId,
+          calendarId: updatedMapping.calendarId,
+          etag: updatedMapping.etag,
+          lastTaskUpdatedAt: updatedMapping.lastTaskUpdatedAt,
+          lastGoogleUpdatedAt: updatedMapping.lastGoogleUpdatedAt,
         });
+        mappingByTask.set(task.id, updatedMapping);
+        mappingByEvent.set(updatedMapping.googleEventId, updatedMapping);
+        justPushedEventIds.add(updatedMapping.googleEventId);
         pushed++;
       }
     }
@@ -540,12 +597,18 @@ export async function runTwoWayCalendarSync(
       if (payload.nextSyncToken) nextSyncToken = payload.nextSyncToken;
 
       for (const ev of payload.items || []) {
+        if (justPushedEventIds.has(ev.id)) continue;
         const existingMap = mappingByEvent.get(ev.id);
 
         if (ev.status === "cancelled") {
           if (existingMap) {
             await fsSetDoc(mappingDocPath(uid, existingMap.taskId), {
-              ...existingMap,
+              taskId: existingMap.taskId,
+              googleEventId: existingMap.googleEventId,
+              calendarId: existingMap.calendarId,
+              etag: existingMap.etag || "",
+              lastTaskUpdatedAt: existingMap.lastTaskUpdatedAt || "",
+              lastGoogleUpdatedAt: existingMap.lastGoogleUpdatedAt || "",
               deletedInGoogle: true,
             });
             deleted++;
@@ -594,22 +657,28 @@ export async function runTwoWayCalendarSync(
           }
 
           if (googleChanged || !existingMap.lastGoogleUpdatedAt) {
-            await fsSetDoc(`users/${uid}/tasks/${linkedTask.id}`, {
-              ...linkedTask,
+            await fsPatchFields(`users/${uid}/tasks/${linkedTask.id}`, {
               title: cleanTitle,
               notes: ev.description ?? linkedTask.notes ?? "",
               dueDate: dueDate ?? linkedTask.dueDate ?? null,
               scheduledTime: scheduledTime ?? linkedTask.scheduledTime ?? null,
-              updatedAt: new Date().toISOString(),
+              updatedAt: new Date(),
             });
             await fsSetDoc(mappingDocPath(uid, linkedTask.id), {
-              ...existingMap,
+              taskId: existingMap.taskId,
+              googleEventId: existingMap.googleEventId,
+              calendarId: existingMap.calendarId,
               etag: ev.etag || existingMap.etag || "",
+              lastTaskUpdatedAt: existingMap.lastTaskUpdatedAt || "",
               lastGoogleUpdatedAt: googleUpdated || new Date().toISOString(),
             });
             pulled++;
           }
         } else if (dueDate) {
+          // Extra guard: if a task already references this Google event ID, do not duplicate
+          if (taskByGoogleEventId.has(ev.id)) continue;
+
+          const now = new Date();
           const newTaskId = await fsCreateDoc(`users/${uid}/tasks`, {
             title: cleanTitle,
             notes: ev.description || "",
@@ -621,17 +690,27 @@ export async function runTwoWayCalendarSync(
             syncSource: "google",
             googleCalendarId: calendarId,
             googleEventId: ev.id,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: now,
+            updatedAt: now,
           });
-          await fsSetDoc(mappingDocPath(uid, newTaskId), {
+          const createdMap = {
+            id: newTaskId,
             taskId: newTaskId,
             googleEventId: ev.id,
             calendarId,
             etag: ev.etag || "",
-            lastTaskUpdatedAt: new Date().toISOString(),
-            lastGoogleUpdatedAt: ev.updated || new Date().toISOString(),
+            lastTaskUpdatedAt: now.toISOString(),
+            lastGoogleUpdatedAt: ev.updated || now.toISOString(),
+          };
+          await fsSetDoc(mappingDocPath(uid, newTaskId), {
+            taskId: createdMap.taskId,
+            googleEventId: createdMap.googleEventId,
+            calendarId: createdMap.calendarId,
+            etag: createdMap.etag,
+            lastTaskUpdatedAt: createdMap.lastTaskUpdatedAt,
+            lastGoogleUpdatedAt: createdMap.lastGoogleUpdatedAt,
           });
+          mappingByEvent.set(ev.id, createdMap);
           pulled++;
         }
       }
@@ -676,11 +755,10 @@ export async function resolveCalendarConflict(
   );
   if (task) {
     if (resolution === "google") {
-      await fsSetDoc(`users/${uid}/tasks/${task.id}`, {
-        ...task,
+      await fsPatchFields(`users/${uid}/tasks/${task.id}`, {
         title: conflict.googleTitle,
         dueDate: conflict.googleDueDate,
-        updatedAt: new Date().toISOString(),
+        updatedAt: new Date(),
       });
     } else {
       await fetch(

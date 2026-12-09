@@ -9,12 +9,19 @@ import {
   CheckCircle2,
   KeyRound,
   Link2,
+  Palette,
   RefreshCw,
+  RotateCcw,
   Sliders,
   Sun,
   Unlink,
   User as UserIcon,
 } from "lucide-react";
+import {
+  ACCENT_PRESETS,
+  DEFAULT_ACCENT,
+  normalizeHex,
+} from "@/lib/theme-utils";
 import {
   GoogleIntegrationStatus,
   PRIORITY_LABELS,
@@ -31,6 +38,7 @@ interface SettingsViewProps {
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   onPasswordReset: () => Promise<void>;
   onAfterCalendarSync: (msg: string) => void;
+  onGoogleStatusUpdate?: (status: GoogleIntegrationStatus) => void;
 }
 
 const TIMEZONES = [
@@ -55,10 +63,19 @@ export function SettingsView({
   onUpdatePreferences,
   onPasswordReset,
   onAfterCalendarSync,
+  onGoogleStatusUpdate,
 }: SettingsViewProps) {
   const [displayName, setDisplayName] = useState(user.displayName || "");
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
+  const [hexInput, setHexInput] = useState(
+    preferences.accentColor || DEFAULT_ACCENT
+  );
+  const [hexError, setHexError] = useState("");
+
+  useEffect(() => {
+    setHexInput(preferences.accentColor || DEFAULT_ACCENT);
+  }, [preferences.accentColor]);
 
   const [googleStatus, setGoogleStatus] =
     useState<GoogleIntegrationStatus | null>(null);
@@ -77,7 +94,9 @@ export function SettingsView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Unable to load integration status.");
-      setGoogleStatus(data as GoogleIntegrationStatus);
+      const typed = data as GoogleIntegrationStatus;
+      setGoogleStatus(typed);
+      onGoogleStatusUpdate?.(typed);
     } catch (err) {
       setGoogleError(
         err instanceof Error ? err.message : "Could not check Google Calendar status."
@@ -85,7 +104,7 @@ export function SettingsView({
     } finally {
       setGoogleLoading(false);
     }
-  }, [user]);
+  }, [user, onGoogleStatusUpdate]);
 
   useEffect(() => {
     fetchGoogleStatus();
@@ -359,6 +378,96 @@ export function SettingsView({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div>
+              <span
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 12,
+                  color: "var(--text-soft)",
+                  marginBottom: 8,
+                }}
+              >
+                <Palette size={13} />
+                Accent color
+              </span>
+
+              <div className="accent-swatches">
+                {ACCENT_PRESETS.map((preset) => {
+                  const active =
+                    (preferences.accentColor || DEFAULT_ACCENT).toLowerCase() ===
+                    preset.hex.toLowerCase();
+                  return (
+                    <button
+                      key={preset.hex}
+                      type="button"
+                      className={`accent-swatch ${active ? "active" : ""}`}
+                      style={{ background: preset.hex }}
+                      title={`${preset.name} (${preset.hex})`}
+                      aria-label={`Set accent color to ${preset.name}`}
+                      onClick={() => {
+                        setHexError("");
+                        setHexInput(preset.hex);
+                        onUpdatePreferences({ accentColor: preset.hex });
+                      }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="accent-hex-row">
+                <input
+                  type="color"
+                  className="accent-color-native"
+                  value={normalizeHex(hexInput) || DEFAULT_ACCENT}
+                  aria-label="Pick custom accent color"
+                  onChange={(e) => {
+                    setHexError("");
+                    setHexInput(e.target.value);
+                    onUpdatePreferences({ accentColor: e.target.value });
+                  }}
+                />
+                <input
+                  type="text"
+                  className="input accent-hex-input"
+                  value={hexInput}
+                  maxLength={7}
+                  placeholder="#d7ff5f"
+                  aria-label="Accent hex color code"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setHexInput(val);
+                    const valid = normalizeHex(val);
+                    if (valid) {
+                      setHexError("");
+                      onUpdatePreferences({ accentColor: valid });
+                    } else if (val.trim().length >= 4) {
+                      setHexError("Use a valid hex code like #5ce1e6");
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: "8px 10px" }}
+                  title="Reset to default Acid Lime"
+                  onClick={() => {
+                    setHexError("");
+                    setHexInput(DEFAULT_ACCENT);
+                    onUpdatePreferences({ accentColor: DEFAULT_ACCENT });
+                  }}
+                >
+                  <RotateCcw size={13} />
+                </button>
+              </div>
+              {hexError && (
+                <p className="muted" style={{ fontSize: 11.5, color: "var(--danger)", marginTop: 4 }}>
+                  {hexError}
+                </p>
+              )}
             </div>
 
             <div className="field" style={{ margin: 0 }}>
