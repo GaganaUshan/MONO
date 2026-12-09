@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(userId) { return signedIn() && request.auth.uid == userId; }
+    function validTask() {
+      return request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 280
+        && request.resource.data.spaceId is string
+        && request.resource.data.status in ['upcoming', 'scheduled', 'in_progress', 'completed']
+        && request.resource.data.priority in ['critical', 'high', 'medium', 'low'];
+    }
+
+    match /users/{userId} {
+      allow create: if isOwner(userId) && request.resource.data.email == request.auth.token.email;
+      allow read, update, delete: if isOwner(userId);
+
+      match /spaces/{spaceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80;
+      }
+      match /tasks/{taskId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && validTask();
+      }
+      match /{document=**} { allow read, write: if false; }
+    }
+  }
+}

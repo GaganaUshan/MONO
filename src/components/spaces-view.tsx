@@ -1,0 +1,379 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+import { Check, FolderKanban, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Space, Task, spaceInputSchema } from "@/types/mono";
+import { TaskRow } from "./task-row";
+
+interface SpacesViewProps {
+  spaces: Space[];
+  tasks: Task[];
+  selectedSpaceId: string | null;
+  onSelectSpace: (spaceId: string | null) => void;
+  onCreateSpace: (name: string, description: string) => Promise<void>;
+  onRenameSpace: (spaceId: string, name: string) => Promise<void>;
+  onDeleteSpace: (
+    space: Space,
+    action: { mode: "move"; targetSpaceId: string } | { mode: "delete" }
+  ) => Promise<void>;
+  onToggleTask: (task: Task) => void;
+  onEditTask: (task: Task) => void;
+  onDeleteTask: (task: Task) => void;
+}
+
+export function SpacesView({
+  spaces,
+  tasks,
+  selectedSpaceId,
+  onSelectSpace,
+  onCreateSpace,
+  onRenameSpace,
+  onDeleteSpace,
+  onToggleTask,
+  onEditTask,
+  onDeleteTask,
+}: SpacesViewProps) {
+  const [newName, setNewName] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Space | null>(null);
+  const [moveTargetId, setMoveTargetId] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    const parsed = spaceInputSchema.safeParse({
+      name: newName,
+      description: newDesc,
+    });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message || "Invalid space name.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onCreateSpace(parsed.data.name, parsed.data.description || "");
+      setNewName("");
+      setNewDesc("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create space.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRename = async (spaceId: string) => {
+    setError("");
+    const parsed = spaceInputSchema.safeParse({ name: editingName });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message || "Invalid space name.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onRenameSpace(spaceId, parsed.data.name);
+      setEditingId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rename space.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const initiateDelete = (space: Space) => {
+    const affected = tasks.filter((t) => t.spaceId === space.id);
+    const other = spaces.find((s) => s.id !== space.id);
+    if (!other) return;
+    if (affected.length === 0) {
+      onDeleteSpace(space, { mode: "delete" });
+      return;
+    }
+    setMoveTargetId(other.id);
+    setDeleteTarget(space);
+  };
+
+  const activeSpace =
+    spaces.find((s) => s.id === selectedSpaceId) || spaces[0] || null;
+  const scopedTasks = activeSpace
+    ? tasks.filter((t) => t.spaceId === activeSpace.id && !t.archived)
+    : [];
+
+  return (
+    <div style={{ display: "grid", gap: 20, marginTop: 22 }}>
+      <div className="panel">
+        <div className="panel-header">
+          <h2>
+            <FolderKanban size={16} />
+            Create a space
+          </h2>
+        </div>
+
+        <form onSubmit={handleCreate} style={{ display: "grid", gap: 10 }}>
+          <div className="quick-add-main">
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Space name (e.g., Health, Finance, Side Project…)"
+              maxLength={80}
+              disabled={busy}
+            />
+            <button
+              type="submit"
+              className="btn-primary-sm"
+              disabled={!newName.trim() || busy}
+            >
+              <Plus size={15} />
+              Add space
+            </button>
+          </div>
+          <input
+            className="input"
+            value={newDesc}
+            onChange={(e) => setNewDesc(e.target.value)}
+            placeholder="Optional description…"
+            maxLength={240}
+            style={{ padding: "9px 12px" }}
+          />
+        </form>
+
+        {error && <div className="error-banner">{error}</div>}
+      </div>
+
+      <div className="spaces-grid">
+        {spaces.map((space) => {
+          const spaceTasks = tasks.filter(
+            (t) => t.spaceId === space.id && !t.archived
+          );
+          const openCount = spaceTasks.filter(
+            (t) => t.status !== "completed"
+          ).length;
+          const isEditing = editingId === space.id;
+          const isSelected = activeSpace?.id === space.id;
+
+          return (
+            <div
+              key={space.id}
+              className={`space-card ${isSelected ? "active" : ""}`}
+            >
+              <div className="space-card-top">
+                {isEditing ? (
+                  <div style={{ display: "flex", gap: 6, flex: 1 }}>
+                    <input
+                      className="input"
+                      value={editingName}
+                      onChange={(e) => setEditingName(e.target.value)}
+                      maxLength={80}
+                      autoFocus
+                      style={{ padding: "6px 10px" }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleRename(space.id);
+                        }
+                        if (e.key === "Escape") setEditingId(null);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      onClick={() => handleRename(space.id)}
+                      aria-label="Save space name"
+                    >
+                      <Check size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      onClick={() => setEditingId(null)}
+                      aria-label="Cancel rename"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onSelectSpace(space.id)}
+                      className="space-card-title"
+                      style={{
+                        background: "transparent",
+                        border: 0,
+                        padding: 0,
+                        textAlign: "left",
+                      }}
+                    >
+                      <span
+                        className="space-dot"
+                        style={{
+                          background: isSelected
+                            ? "var(--accent)"
+                            : "var(--muted)",
+                        }}
+                      />
+                      <span>{space.name}</span>
+                    </button>
+
+                    <div style={{ display: "flex", gap: 2 }}>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        onClick={() => {
+                          setEditingId(space.id);
+                          setEditingName(space.name);
+                        }}
+                        aria-label={`Rename ${space.name}`}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      {spaces.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          onClick={() => initiateDelete(space)}
+                          aria-label={`Delete ${space.name}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {space.description && (
+                <p className="muted" style={{ fontSize: 12.5 }}>
+                  {space.description}
+                </p>
+              )}
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  fontSize: 12.5,
+                  color: "var(--muted)",
+                }}
+              >
+                <span>
+                  {openCount} open · {spaceTasks.length} total
+                </span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: "5px 10px", fontSize: 12 }}
+                  onClick={() => onSelectSpace(space.id)}
+                >
+                  {isSelected ? "Viewing" : "View tasks"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {activeSpace && (
+        <div className="panel">
+          <div className="panel-header">
+            <h2>
+              {activeSpace.name} tasks
+              <span className="count-chip">{scopedTasks.length}</span>
+            </h2>
+          </div>
+
+          {scopedTasks.length ? (
+            <div className="task-list">
+              {scopedTasks.map((t) => (
+                <TaskRow
+                  key={t.id}
+                  task={t}
+                  space={activeSpace}
+                  onToggle={onToggleTask}
+                  onEdit={onEditTask}
+                  onDelete={onDeleteTask}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <strong>No tasks in {activeSpace.name} yet</strong>
+              <span>Use Quick add on Overview or Calendar to assign tasks here.</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Explicit Space Deletion Confirmation Modal */}
+      {deleteTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>
+              Delete &ldquo;{deleteTarget.name}&rdquo;?
+            </h2>
+            <p className="muted" style={{ marginBottom: 16 }}>
+              This space has{" "}
+              {tasks.filter((t) => t.spaceId === deleteTarget.id).length} task(s).
+              Choose what to do with them before deleting:
+            </p>
+
+            <div className="field" style={{ margin: "0 0 16px" }}>
+              <label htmlFor="move-space-select">Move tasks to</label>
+              <select
+                id="move-space-select"
+                value={moveTargetId}
+                onChange={(e) => setMoveTargetId(e.target.value)}
+              >
+                {spaces
+                  .filter((s) => s.id !== deleteTarget.id)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-danger-sm"
+                onClick={async () => {
+                  await onDeleteSpace(deleteTarget, { mode: "delete" });
+                  setDeleteTarget(null);
+                }}
+              >
+                Delete tasks permanently
+              </button>
+              <button
+                type="button"
+                className="btn-primary-sm"
+                onClick={async () => {
+                  await onDeleteSpace(deleteTarget, {
+                    mode: "move",
+                    targetSpaceId: moveTargetId,
+                  });
+                  setDeleteTarget(null);
+                }}
+              >
+                Move tasks & delete space
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
