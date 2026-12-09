@@ -450,6 +450,30 @@ export function OverviewClient() {
     };
   }, [activeTasks, today, overdueTasks.length]);
 
+  const pendingSyncCount = useMemo(() => {
+    if (!googleStatus?.connected) return 0;
+    const lastSyncMs = googleStatus.lastSyncAt
+      ? new Date(googleStatus.lastSyncAt).getTime()
+      : 0;
+    let count = pendingDeleteSync;
+    for (const t of activeTasks) {
+      if (!t.dueDate) continue;
+      if (!t.googleEventId) {
+        count++;
+        continue;
+      }
+      const updatedIso = timestampToIso(t.updatedAt);
+      if (
+        updatedIso &&
+        lastSyncMs &&
+        new Date(updatedIso).getTime() > lastSyncMs + 2000
+      ) {
+        count++;
+      }
+    }
+    return count;
+  }, [googleStatus, activeTasks, pendingDeleteSync]);
+
   if (!ready || !user) {
     return <LoadingScreen label="Syncing your MONO workspace…" />;
   }
@@ -929,26 +953,6 @@ export function OverviewClient() {
   const groupedTasks = filteredTasks.filter((t) =>
     showCompletedInGrouped ? true : t.status !== "completed"
   );
-
-  const pendingSyncCount = useMemo(() => {
-    if (!googleStatus?.connected) return 0;
-    const lastSyncMs = googleStatus.lastSyncAt
-      ? new Date(googleStatus.lastSyncAt).getTime()
-      : 0;
-    let count = pendingDeleteSync;
-    for (const t of activeTasks) {
-      if (!t.dueDate) continue;
-      if (!t.googleEventId) {
-        count++;
-        continue;
-      }
-      const updatedIso = timestampToIso(t.updatedAt);
-      if (updatedIso && lastSyncMs && new Date(updatedIso).getTime() > lastSyncMs + 2000) {
-        count++;
-      }
-    }
-    return count;
-  }, [googleStatus, activeTasks, pendingDeleteSync]);
 
   const userInitial = (user.displayName || user.email || "M")[0].toUpperCase();
 
