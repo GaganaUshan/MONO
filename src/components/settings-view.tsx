@@ -326,6 +326,32 @@ export function SettingsView({
     }
   };
 
+  const handleCleanupDuplicates = async () => {
+    setGoogleBusy(true);
+    setGoogleError("");
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/integrations/google/sync", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "cleanup" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Cleanup failed.");
+      await fetchGoogleStatus();
+      onAfterCalendarSync(
+        `Cleaned up ${data.cleanup.duplicatesRemoved} duplicate task(s) and ${data.cleanup.mirrorsRemoved} mirrored calendar event(s).`
+      );
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : "Cleanup failed.");
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
   const handleResolveConflict = async (
     accountId: string,
     conflictId: string,
@@ -705,6 +731,15 @@ export function SettingsView({
                 <button
                   type="button"
                   className="btn-secondary"
+                  onClick={handleCleanupDuplicates}
+                  disabled={googleBusy}
+                  title="Collapse duplicate recurring copies and remove any previously mirrored events"
+                >
+                  Clean up duplicates
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
                   onClick={() => handleConnectGoogle(null)}
                   disabled={googleBusy}
                 >
@@ -762,8 +797,9 @@ export function SettingsView({
           <div style={{ display: "grid", gap: 14 }}>
             <p className="muted" style={{ fontSize: 13 }}>
               Connect one or more Google accounts (for example, Personal and Work
-              emails) and assign each to a Space. You can also mirror space tasks
-              into your Main calendar without creating duplicates.
+              emails) and assign each to a Space. Each account syncs strictly with
+              its own calendar — tasks are never copied across email accounts, and
+              recurring events stay as a single clean recurring task.
             </p>
             <div>
               <button
@@ -780,13 +816,12 @@ export function SettingsView({
         ) : (
           <div style={{ display: "grid", gap: 14 }}>
             <p className="muted" style={{ fontSize: 12.5 }}>
-              Assign each Google account to a Space for individual two-way sync.
-              Non-main accounts can also mirror events one-way into your{" "}
-              <strong>Main</strong> calendar (loop-safe).
+              Each Google account syncs strictly with its own assigned Space —
+              tasks are never copied into another email&apos;s calendar. All spaces
+              appear together inside MONO&apos;s Calendar view.
             </p>
 
             {googleStatus.accounts.map((acc: GoogleAccountStatus) => {
-              const mainAccount = googleStatus.accounts.find((a) => a.isMain);
               const isSyncingThis = syncingAccountId === acc.accountId;
 
               return (
@@ -928,39 +963,19 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  <div className="drawer-grid-2">
-                    <label className="toggle-row">
-                      <span>Two-way sync (Google → MONO)</span>
-                      <input
-                        type="checkbox"
-                        checked={acc.syncTwoWay}
-                        onChange={(e) =>
-                          handleUpdateAccount(acc.accountId, {
-                            syncTwoWay: e.target.checked,
-                          })
-                        }
-                        disabled={googleBusy}
-                      />
-                    </label>
-
-                    {!acc.isMain && mainAccount && (
-                      <label className="toggle-row">
-                        <span>
-                          Mirror tasks to Main ({mainAccount.email.split("@")[0]})
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={acc.mirrorToMain}
-                          onChange={(e) =>
-                            handleUpdateAccount(acc.accountId, {
-                              mirrorToMain: e.target.checked,
-                            })
-                          }
-                          disabled={googleBusy}
-                        />
-                      </label>
-                    )}
-                  </div>
+                  <label className="toggle-row">
+                    <span>Two-way sync (Google → MONO)</span>
+                    <input
+                      type="checkbox"
+                      checked={acc.syncTwoWay}
+                      onChange={(e) =>
+                        handleUpdateAccount(acc.accountId, {
+                          syncTwoWay: e.target.checked,
+                        })
+                      }
+                      disabled={googleBusy}
+                    />
+                  </label>
 
                   {acc.conflicts.length > 0 && (
                     <div style={{ display: "grid", gap: 8 }}>

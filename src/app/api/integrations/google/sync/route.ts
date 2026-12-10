@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getServerEnvStatus } from "@/lib/server/env";
 import { verifyFirebaseIdToken } from "@/lib/server/firebase-admin";
 import {
+  cleanupDuplicateAndMirroredEvents,
   resolveCalendarConflict,
   runTwoWayCalendarSync,
 } from "@/lib/server/google-calendar";
@@ -10,6 +11,7 @@ import {
 const syncBodySchema = z.object({
   timezone: z.string().optional(),
   accountId: z.string().optional(),
+  action: z.enum(["sync", "cleanup"]).optional(),
   resolveConflict: z
     .object({
       accountId: z.string().optional(),
@@ -43,6 +45,11 @@ export async function POST(req: NextRequest) {
         { error: "Invalid sync request." },
         { status: 400 }
       );
+    }
+
+    if (parsed.data.action === "cleanup") {
+      const cleanup = await cleanupDuplicateAndMirroredEvents(uid);
+      return NextResponse.json({ ok: true, cleanup });
     }
 
     if (parsed.data.resolveConflict) {

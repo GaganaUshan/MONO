@@ -61,14 +61,53 @@ export function CalendarView({
 
   const tasksByDate = useMemo(() => {
     const map = new Map<string, Task[]>();
+    const addEntry = (dateKey: string, task: Task) => {
+      const list = map.get(dateKey) || [];
+      if (!list.some((existing) => existing.id === task.id)) {
+        list.push(task);
+        map.set(dateKey, list);
+      }
+    };
+
+    const windowStart = cells[0]?.dateKey || today;
+    const windowEnd = cells[cells.length - 1]?.dateKey || today;
+
     for (const t of tasks) {
       if (!t.dueDate || t.archived) continue;
-      const list = map.get(t.dueDate) || [];
-      list.push(t);
-      map.set(t.dueDate, list);
+      addEntry(t.dueDate, t);
+
+      // Project recurring tasks virtually across visible calendar dates (zero duplicate DB records)
+      if (!t.recurrence || t.recurrence === "none" || t.status === "completed") {
+        continue;
+      }
+      const [sy, sm, sd] = t.dueDate.split("-").map(Number);
+      if (!sy || !sm || !sd) continue;
+      const startDt = new Date(sy, sm - 1, sd);
+
+      for (const cell of cells) {
+        if (cell.dateKey <= t.dueDate || cell.dateKey < windowStart || cell.dateKey > windowEnd) {
+          continue;
+        }
+        const [cy, cm, cd] = cell.dateKey.split("-").map(Number);
+        const cellDt = new Date(cy, cm - 1, cd);
+        const diffDays = Math.round(
+          (cellDt.getTime() - startDt.getTime()) / (24 * 60 * 60 * 1000)
+        );
+        if (diffDays <= 0) continue;
+
+        if (t.recurrence === "daily") {
+          addEntry(cell.dateKey, t);
+        } else if (t.recurrence === "weekly" && diffDays % 7 === 0) {
+          addEntry(cell.dateKey, t);
+        } else if (t.recurrence === "monthly" && cd === sd) {
+          addEntry(cell.dateKey, t);
+        } else if (t.recurrence === "yearly" && cm === sm && cd === sd) {
+          addEntry(cell.dateKey, t);
+        }
+      }
     }
     return map;
-  }, [tasks]);
+  }, [tasks, cells, today]);
 
   const selectedTasks = tasksByDate.get(selectedDate) || [];
   const unscheduledOpen = tasks.filter(

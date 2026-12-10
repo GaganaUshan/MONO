@@ -3,6 +3,7 @@ import {
   GoogleAccountStatus,
   GoogleCalendarItem,
   GoogleIntegrationStatus,
+  RecurrenceRule,
   SyncConflict,
   SyncLogEntry,
   Task,
@@ -62,11 +63,23 @@ interface GoogleEvent {
   description?: string;
   etag?: string;
   updated?: string;
+  recurrence?: string[];
+  recurringEventId?: string;
   start?: { date?: string; dateTime?: string };
   end?: { date?: string; dateTime?: string };
   extendedProperties?: {
     private?: Record<string, string>;
   };
+}
+
+function parseGoogleRecurrence(rules?: string[]): RecurrenceRule {
+  if (!Array.isArray(rules) || rules.length === 0) return "none";
+  const joined = rules.join(" ").toUpperCase();
+  if (joined.includes("FREQ=DAILY")) return "daily";
+  if (joined.includes("FREQ=WEEKLY")) return "weekly";
+  if (joined.includes("FREQ=MONTHLY")) return "monthly";
+  if (joined.includes("FREQ=YEARLY")) return "yearly";
+  return "none";
 }
 
 const GOOGLE_SCOPES = [
@@ -227,7 +240,7 @@ export async function exchangeCodeAndStoreIntegration(
         ? spaceId
         : matchingExisting?.spaceId ?? null,
     isMain,
-    mirrorToMain: matchingExisting?.mirrorToMain ?? !isMain,
+    mirrorToMain: false,
     syncTwoWay: matchingExisting?.syncTwoWay ?? true,
     syncToken: matchingExisting?.syncToken || null,
     lastSyncAt: matchingExisting?.lastSyncAt || null,
@@ -387,7 +400,7 @@ export async function getGoogleStatus(
         selectedCalendarName: item.selectedCalendarName || "Primary Calendar",
         spaceId: item.spaceId ?? null,
         isMain,
-        mirrorToMain: item.mirrorToMain ?? !isMain,
+        mirrorToMain: false,
         syncTwoWay: item.syncTwoWay ?? true,
         lastSyncAt: item.lastSyncAt || null,
         lastError,
@@ -685,23 +698,12 @@ async function syncSingleAccount(params: {
   );
   const justPushedEventIds = new Set<string>();
 
-  // Prepare Main Calendar token if this is a non-main account with mirrorToMain enabled
-  const shouldMirrorToMain =
-    Boolean(mainAccount) &&
-    mainAccount!.id !== account.id &&
-    integration.mirrorToMain !== false;
+  // Never cross-copy/mirror tasks from other Google accounts into the Main Google account.
+  // All spaces already appear together inside MONO's unified Calendar view.
+  const shouldMirrorToMain = false;
 
-  let mainAccessToken: string | null = null;
-  let mainCalendarId: string | null = null;
-  if (shouldMirrorToMain && mainAccount) {
-    try {
-      const mainAuth = await getValidAccessToken(uid, mainAccount.id);
-      mainAccessToken = mainAuth.accessToken;
-      mainCalendarId = mainAuth.integration.selectedCalendarId || "primary";
-    } catch {
-      mainAccessToken = null;
-    }
-  }
+  const mainAccessToken: string | null = null;
+  const mainCalendarId: string | null = null;
 
   let pushed = 0;
   let pulled = 0;
@@ -714,7 +716,7 @@ async function syncSingleAccount(params: {
       await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
           mapping.calendarId || calendarId
-        )}/events/${encodeURIComponent(mapping.googleEventId)}`,
+        )}/events/${encodeURIComponent(mapping.googleEventId)}?sendUpdates=none`,
         {
           method: "DELETE",
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -784,7 +786,7 @@ async function syncSingleAccount(params: {
         continue;
       }
       const res = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events`,
+        `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events?sendUpdates=none`,
         {
           method: "POST",
           headers: {
@@ -863,7 +865,7 @@ async function syncSingleAccount(params: {
       const res = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events/${encodeURIComponent(
           mapping.googleEventId
-        )}`,
+        )}?sendUpdates=none`,
         {
           method: "PATCH",
           headers: {
@@ -920,8 +922,8 @@ async function syncSingleAccount(params: {
 
   if (integration.syncTwoWay !== false) {
     const fetchEvents = async (syncTok: string | null) => {
+      // Do NOT set singleEvents=true so recurring meetings arrive as 1 master event with RRULE
       const params = new URLSearchParams({
-        singleEvents: "true",
         maxResults: "100",
       });
       if (syncTok) {
@@ -959,7 +961,11 @@ async function syncSingleAccount(params: {
         // Loop guard: skip events mirrored by MONO from another Space onto Main Calendar
         if (ev.extendedProperties?.private?.monoMirror === "true") continue;
 
+        // Skip individual exception/expanded instances of recurring series so we never crowd MONO with copies
+        if (ev.recurringEventId) continue;
+
         const existingMap = mappingByEvent.get(ev.id);
+        const recurrence = parseGoogleRecurrence(ev.recurrence);
 
         if (ev.status === "cancelled") {
           if (existingMap) {
@@ -1017,6 +1023,7 @@ async function syncSingleAccount(params: {
               notes: ev.description ?? linkedTask.notes ?? "",
               dueDate: dueDate ?? linkedTask.dueDate ?? null,
               scheduledTime: scheduledTime ?? linkedTask.scheduledTime ?? null,
+              recurrence,
               updatedAt: new Date(),
             });
             await fsPatchFields(mappingDocPath(uid, linkedTask.id), {
@@ -1037,6 +1044,7 @@ async function syncSingleAccount(params: {
             priority: "medium",
             dueDate,
             scheduledTime,
+            recurrence,
             syncSource: "google",
             googleAccountId: account.id,
             googleCalendarId: calendarId,
@@ -1177,7 +1185,7 @@ export async function resolveCalendarConflict(
       await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
           conflict.calendarId
-        )}/events/${encodeURIComponent(conflict.googleEventId)}`,
+        )}/events/${encodeURIComponent(conflict.googleEventId)}?sendUpdates=none`,
         {
           method: "PATCH",
           headers: {
@@ -1193,4 +1201,98 @@ export async function resolveCalendarConflict(
   await fsPatchFields(integrationDocPath(uid, target.id), {
     conflicts: (integration.conflicts || []).filter((c) => c.id !== conflictId),
   });
+}
+
+export async function cleanupDuplicateAndMirroredEvents(uid: string): Promise<{
+  mirrorsRemoved: number;
+  duplicatesRemoved: number;
+}> {
+  const [accounts, tasks, mappings] = await Promise.all([
+    listStoredIntegrations(uid),
+    fsListCollection<Task & Record<string, unknown>>(`users/${uid}/tasks`),
+    fsListCollection<CalendarMapping>(`users/${uid}/calendar_mappings`),
+  ]);
+
+  let mirrorsRemoved = 0;
+  let duplicatesRemoved = 0;
+
+  // 1. Delete any previously mirrored events from Main Calendar silently (sendUpdates=none)
+  const tokenCache = new Map<string, string>();
+  const getTokenFor = async (accId: string): Promise<string | null> => {
+    if (tokenCache.has(accId)) return tokenCache.get(accId)!;
+    try {
+      const { accessToken } = await getValidAccessToken(uid, accId);
+      tokenCache.set(accId, accessToken);
+      return accessToken;
+    } catch {
+      return null;
+    }
+  };
+
+  for (const mapping of mappings) {
+    if (mapping.mirrorEventId && mapping.mirrorAccountId && mapping.mirrorCalendarId) {
+      const tok = await getTokenFor(mapping.mirrorAccountId);
+      if (tok) {
+        const res = await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
+            mapping.mirrorCalendarId
+          )}/events/${encodeURIComponent(mapping.mirrorEventId)}?sendUpdates=none`,
+          {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${tok}` },
+          }
+        ).catch(() => null);
+        if (res && (res.ok || res.status === 404 || res.status === 410)) {
+          mirrorsRemoved++;
+        }
+      }
+      await fsPatchFields(mappingDocPath(uid, mapping.id), {
+        mirrorAccountId: null,
+        mirrorCalendarId: null,
+        mirrorEventId: null,
+      });
+    }
+  }
+
+  // 2. Collapse expanded recurring Google event copies (e.g. abc123_20261210T090000Z) into 1 recurring task
+  const groups = new Map<string, Array<Task & { id: string }>>();
+  for (const task of tasks) {
+    if (task.syncSource !== "google" || !task.googleEventId) continue;
+    const baseId = task.googleEventId.includes("_")
+      ? task.googleEventId.split("_")[0]
+      : task.googleEventId;
+    const key = `${task.googleAccountId || "default"}::${baseId}`;
+    const list = groups.get(key) || [];
+    list.push(task);
+    groups.set(key, list);
+  }
+
+  for (const [, list] of groups.entries()) {
+    if (list.length <= 1) continue;
+    // Keep the earliest scheduled upcoming entry, mark it recurring, delete all extra copies
+    const sorted = [...list].sort((a, b) =>
+      (a.dueDate || "9999").localeCompare(b.dueDate || "9999")
+    );
+    const keep = sorted[0];
+    if (!keep.recurrence || keep.recurrence === "none") {
+      await fsPatchFields(`users/${uid}/tasks/${keep.id}`, {
+        recurrence: "weekly",
+      });
+    }
+    for (const dup of sorted.slice(1)) {
+      await fsDeleteDoc(`users/${uid}/tasks/${dup.id}`);
+      await fsDeleteDoc(mappingDocPath(uid, dup.id));
+      duplicatesRemoved++;
+    }
+  }
+
+  // 3. Reset syncToken and disable mirrorToMain on all accounts so next sync pulls master recurring events cleanly
+  for (const acc of accounts) {
+    await fsPatchFields(integrationDocPath(uid, acc.id), {
+      syncToken: null,
+      mirrorToMain: false,
+    });
+  }
+
+  return { mirrorsRemoved, duplicatesRemoved };
 }
