@@ -1412,7 +1412,7 @@ export function OverviewClient() {
                 </div>
 
                 {overviewTasks.length ? (
-                  <div className="task-list">
+                  <div className="task-list overview-task-scroll">
                     {overviewTasks.map((t) => (
                       <TaskRow
                         key={t.id}

@@ -2327,3 +2327,30 @@ a:focus-visible {
   justify-content: space-between;
   gap: 8px;
 }
+
+/* ---------- Bounded Scrollable Overview Tasks Section ---------- */
+.overview-task-scroll {
+  max-height: clamp(320px, 50vh, 480px);
+  overflow-y: auto;
+  padding-right: 6px;
+  margin-right: -4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.overview-task-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.overview-task-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.overview-task-scroll::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+}
+
+.overview-task-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-border);
+}
