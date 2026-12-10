@@ -49,6 +49,7 @@ interface CalendarMapping extends Record<string, unknown> {
   mirrorCalendarId?: string | null;
   mirrorEventId?: string | null;
   etag?: string;
+  eventHash?: string;
   lastTaskUpdatedAt?: string;
   lastGoogleUpdatedAt?: string;
   deletedInGoogle?: boolean;
@@ -543,6 +544,23 @@ export async function disconnectGoogleIntegration(
   }
 }
 
+function computeCalendarFingerprint(task: Task): string {
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        title: task.title || "",
+        notes: task.notes || "",
+        dueDate: task.dueDate || null,
+        scheduledTime: task.scheduledTime || null,
+        reminderMinutes:
+          typeof task.reminderMinutes === "number" ? task.reminderMinutes : null,
+      })
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
 function buildGoogleEventBody(
   task: Task,
   timezone: string,
@@ -571,7 +589,7 @@ function buildGoogleEventBody(
   const baseTitle = `${prefix}${task.title}`;
 
   return {
-    summary: task.status === "completed" ? `[Done] ${baseTitle}` : baseTitle,
+    summary: baseTitle,
     description: task.notes || undefined,
     start,
     end,
@@ -790,6 +808,7 @@ async function syncSingleAccount(params: {
           mirrorCalendarId: mirror?.mirrorCalendarId || null,
           mirrorEventId: mirror?.mirrorEventId || null,
           etag: created.etag || "",
+          eventHash: computeCalendarFingerprint(task),
           lastTaskUpdatedAt: String(task.updatedAt || new Date().toISOString()),
           lastGoogleUpdatedAt: created.updated || new Date().toISOString(),
         };
@@ -803,6 +822,7 @@ async function syncSingleAccount(params: {
           mirrorCalendarId: newMapping.mirrorCalendarId,
           mirrorEventId: newMapping.mirrorEventId,
           etag: newMapping.etag,
+          eventHash: newMapping.eventHash,
           lastTaskUpdatedAt: newMapping.lastTaskUpdatedAt,
           lastGoogleUpdatedAt: newMapping.lastGoogleUpdatedAt,
         });
@@ -829,13 +849,17 @@ async function syncSingleAccount(params: {
     if (mapping.deletedInGoogle) continue;
 
     const taskUpdated = String(task.updatedAt || "");
+    const currentHash = computeCalendarFingerprint(task);
     const needsMirrorBackfill = shouldMirrorToMain && !mapping.mirrorEventId;
-    if (
-      needsMirrorBackfill ||
-      (taskUpdated &&
-        mapping.lastTaskUpdatedAt &&
-        taskUpdated > mapping.lastTaskUpdatedAt)
-    ) {
+    const calendarFieldsChanged = mapping.eventHash
+      ? mapping.eventHash !== currentHash
+      : Boolean(
+          taskUpdated &&
+            mapping.lastTaskUpdatedAt &&
+            taskUpdated > mapping.lastTaskUpdatedAt
+        );
+
+    if (needsMirrorBackfill || calendarFieldsChanged) {
       const res = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events/${encodeURIComponent(
           mapping.googleEventId
@@ -866,6 +890,7 @@ async function syncSingleAccount(params: {
             mirror?.mirrorCalendarId || mapping.mirrorCalendarId || null,
           mirrorEventId: mirror?.mirrorEventId || mapping.mirrorEventId || null,
           etag: updated.etag || mapping.etag || "",
+          eventHash: currentHash,
           lastTaskUpdatedAt: taskUpdated || mapping.lastTaskUpdatedAt || "",
           lastGoogleUpdatedAt: updated.updated || new Date().toISOString(),
         };
@@ -878,6 +903,7 @@ async function syncSingleAccount(params: {
           mirrorCalendarId: updatedMapping.mirrorCalendarId,
           mirrorEventId: updatedMapping.mirrorEventId,
           etag: updatedMapping.etag,
+          eventHash: updatedMapping.eventHash,
           lastTaskUpdatedAt: updatedMapping.lastTaskUpdatedAt,
           lastGoogleUpdatedAt: updatedMapping.lastGoogleUpdatedAt,
         });

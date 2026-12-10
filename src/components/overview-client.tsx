@@ -588,7 +588,6 @@ export function OverviewClient() {
       await updateDoc(doc(db, "users", user.uid, "tasks", task.id), {
         status: nextStatus,
         completedAt: completing ? serverTimestamp() : null,
-        updatedAt: serverTimestamp(),
       });
 
       if (completing && task.recurrence && task.recurrence !== "none") {
@@ -621,7 +620,6 @@ export function OverviewClient() {
     try {
       await updateDoc(doc(db, "users", user.uid, "tasks", task.id), {
         starred: !task.starred,
-        updatedAt: serverTimestamp(),
       });
     } catch (err) {
       showToast("error", formatFirebaseError(err));
