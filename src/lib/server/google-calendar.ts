@@ -575,6 +575,14 @@ function buildGoogleEventBody(
     description: task.notes || undefined,
     start,
     end,
+    ...(typeof task.reminderMinutes === "number"
+      ? {
+          reminders: {
+            useDefault: false,
+            overrides: [{ method: "popup", minutes: task.reminderMinutes }],
+          },
+        }
+      : {}),
     extendedProperties: {
       private: {
         monoTaskId: task.id,

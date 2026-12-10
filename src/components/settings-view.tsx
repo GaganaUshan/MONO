@@ -5,6 +5,7 @@ import { type User } from "firebase/auth";
 import {
   AlertCircle,
   Bell,
+  BellRing,
   Calendar,
   CheckCircle2,
   KeyRound,
@@ -13,12 +14,20 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Send,
   Sliders,
   Star,
   Sun,
   Unlink,
   User as UserIcon,
 } from "lucide-react";
+import {
+  detectPushSupport,
+  disablePushForDevice,
+  enablePushForDevice,
+  PushSupportState,
+  sendTestPush,
+} from "@/lib/push-client";
 import {
   ACCENT_PRESETS,
   DEFAULT_ACCENT,
@@ -88,6 +97,74 @@ export function SettingsView({
   const [googleLoading, setGoogleLoading] = useState(true);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleError, setGoogleError] = useState("");
+
+  // Push Notifications state
+  const [pushSupport, setPushSupport] = useState<PushSupportState>("supported");
+  const [pushDeviceCount, setPushDeviceCount] = useState(0);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState("");
+  const [pushMsg, setPushMsg] = useState("");
+
+  const fetchPushStatus = useCallback(async () => {
+    setPushSupport(detectPushSupport());
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/notifications/subscribe", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { deviceCount?: number };
+      setPushDeviceCount(data.deviceCount || 0);
+    } catch {
+      // Non-blocking
+    }
+  }, [user]);
+
+  useEffect(() => {
+    fetchPushStatus();
+  }, [fetchPushStatus]);
+
+  const handleTogglePush = async (enabled: boolean) => {
+    setPushBusy(true);
+    setPushError("");
+    setPushMsg("");
+    try {
+      if (enabled) {
+        await enablePushForDevice(user);
+        await onUpdatePreferences({ pushRemindersEnabled: true });
+        await fetchPushStatus();
+        setPushMsg("Push notifications enabled on this device.");
+      } else {
+        await disablePushForDevice(user);
+        await onUpdatePreferences({ pushRemindersEnabled: false });
+        await fetchPushStatus();
+        setPushMsg("Push notifications disabled on this device.");
+      }
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : "Could not update push settings."
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushBusy(true);
+    setPushError("");
+    setPushMsg("");
+    try {
+      const res = await sendTestPush(user);
+      setPushMsg(`Test notification sent to ${res.sent} device(s).`);
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : "Could not send test notification."
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const fetchGoogleStatus = useCallback(async () => {
     setGoogleLoading(true);
@@ -530,6 +607,88 @@ export function SettingsView({
               />
             </label>
           </div>
+        </div>
+      </div>
+
+      {/* Mobile & Push Notifications (FCM / Web Push) */}
+      <div className="panel">
+        <div className="panel-header" style={{ flexWrap: "wrap" }}>
+          <h2>
+            <BellRing size={16} style={{ color: "var(--accent)" }} />
+            Mobile &amp; Push Notifications
+          </h2>
+          <span className={`pill ${pushDeviceCount > 0 ? "priority-medium" : ""}`}>
+            {pushDeviceCount > 0
+              ? `${pushDeviceCount} device${pushDeviceCount > 1 ? "s" : ""} active`
+              : "Not enabled"}
+          </span>
+        </div>
+
+        <div style={{ display: "grid", gap: 12 }}>
+          <p className="muted" style={{ fontSize: 13 }}>
+            Receive native mobile notifications for scheduled task reminders and
+            daily morning digests even when MONO is closed.
+          </p>
+
+          {pushSupport === "ios_needs_homescreen" && (
+            <div className="error-banner" style={{ marginTop: 0 }}>
+              <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>
+                On iPhone/iPad, tap <strong>Share → Add to Home Screen</strong>{" "}
+                and open MONO from your Home Screen icon to enable push
+                notifications.
+              </span>
+            </div>
+          )}
+
+          <div className="drawer-grid-2">
+            <label className="toggle-row">
+              <span>Enable push reminders on this device</span>
+              <input
+                type="checkbox"
+                checked={preferences.pushRemindersEnabled && pushDeviceCount > 0}
+                onChange={(e) => handleTogglePush(e.target.checked)}
+                disabled={pushBusy || pushSupport === "unsupported"}
+              />
+            </label>
+
+            <label className="toggle-row">
+              <span>Daily Morning Digest</span>
+              <input
+                type="checkbox"
+                checked={preferences.dailyDigestEnabled !== false}
+                onChange={(e) =>
+                  onUpdatePreferences({ dailyDigestEnabled: e.target.checked })
+                }
+                disabled={pushBusy}
+              />
+            </label>
+          </div>
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleSendTestPush}
+              disabled={pushBusy || pushDeviceCount === 0}
+            >
+              <Send size={13} />
+              {pushBusy ? "Working…" : "Send test notification"}
+            </button>
+          </div>
+
+          {pushMsg && (
+            <div className="success-banner" style={{ marginTop: 2 }}>
+              <CheckCircle2 size={15} />
+              <span>{pushMsg}</span>
+            </div>
+          )}
+          {pushError && (
+            <div className="error-banner" style={{ marginTop: 2 }}>
+              <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{pushError}</span>
+            </div>
+          )}
         </div>
       </div>
 

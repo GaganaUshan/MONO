@@ -85,6 +85,7 @@ export interface UserPreferences {
   defaultReminderMinutes: number | null;
   incompletePopupEnabled: boolean;
   pushRemindersEnabled: boolean;
+  dailyDigestEnabled?: boolean;
   timezone: string;
   syncCompletedToGoogle?: boolean;
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
@@ -98,6 +99,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   defaultReminderMinutes: 10,
   incompletePopupEnabled: true,
   pushRemindersEnabled: false,
+  dailyDigestEnabled: true,
   timezone: "UTC",
   syncCompletedToGoogle: false,
   monthlyReflections: {},

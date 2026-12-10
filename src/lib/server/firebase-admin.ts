@@ -88,7 +88,7 @@ export async function verifyFirebaseIdToken(
   return { uid: payload.sub, email: payload.email || null };
 }
 
-async function getAdminAccessToken(): Promise<string> {
+export async function getAdminAccessToken(): Promise<string> {
   if (cachedAdminToken && Date.now() < cachedAdminToken.expiresAt) {
     return cachedAdminToken.token;
   }
@@ -105,7 +105,8 @@ async function getAdminAccessToken(): Promise<string> {
   const claims = Buffer.from(
     JSON.stringify({
       iss: env.firebaseAdminEmail,
-      scope: "https://www.googleapis.com/auth/datastore",
+      scope:
+        "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
       aud: "https://oauth2.googleapis.com/token",
       iat: now,
       exp: now + 3600,

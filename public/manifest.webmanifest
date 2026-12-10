@@ -9,6 +9,26 @@
   "orientation": "portrait",
   "background_color": "#080808",
   "theme_color": "#080808",
+  "shortcuts": [
+    {
+      "name": "Quick Add Task",
+      "short_name": "Quick Add",
+      "url": "/overview?view=overview",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Calendar",
+      "short_name": "Calendar",
+      "url": "/overview?view=calendar",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Overdue Tasks",
+      "short_name": "Overdue",
+      "url": "/overview?view=overdue",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
   "icons": [
     {
       "src": "/icons/icon-192.png",
