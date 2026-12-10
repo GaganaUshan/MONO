@@ -7,9 +7,13 @@ import {
 } from "@/lib/server/google-calendar";
 
 const patchSchema = z.object({
+  accountId: z.string().min(1).optional(),
   selectedCalendarId: z.string().min(1).optional(),
   selectedCalendarName: z.string().min(1).optional(),
+  spaceId: z.string().nullable().optional(),
   syncTwoWay: z.boolean().optional(),
+  isMain: z.boolean().optional(),
+  mirrorToMain: z.boolean().optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -17,7 +21,8 @@ export async function GET(req: NextRequest) {
     const { uid } = await verifyFirebaseIdToken(
       req.headers.get("authorization")
     );
-    const calendars = await listGoogleCalendars(uid);
+    const accountId = req.nextUrl.searchParams.get("accountId") || undefined;
+    const calendars = await listGoogleCalendars(uid, accountId);
     return NextResponse.json({ calendars });
   } catch (err) {
     const message =
@@ -48,4 +53,3 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }
-

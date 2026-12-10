@@ -9,8 +9,10 @@ import {
 
 const syncBodySchema = z.object({
   timezone: z.string().optional(),
+  accountId: z.string().optional(),
   resolveConflict: z
     .object({
+      accountId: z.string().optional(),
       conflictId: z.string().min(1),
       resolution: z.enum(["mono", "google"]),
     })
@@ -26,7 +28,8 @@ export async function POST(req: NextRequest) {
     if (!env.configured) {
       return NextResponse.json(
         {
-          error: "Google Calendar sync requires server credentials in .env.local.",
+          error:
+            "Google Calendar sync requires server credentials in .env.local.",
           missingEnv: env.missingEnv,
         },
         { status: 503 }
@@ -36,21 +39,26 @@ export async function POST(req: NextRequest) {
     const raw = await req.json().catch(() => ({}));
     const parsed = syncBodySchema.safeParse(raw);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid sync request." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid sync request." },
+        { status: 400 }
+      );
     }
 
     if (parsed.data.resolveConflict) {
       await resolveCalendarConflict(
         uid,
         parsed.data.resolveConflict.conflictId,
-        parsed.data.resolveConflict.resolution
+        parsed.data.resolveConflict.resolution,
+        parsed.data.resolveConflict.accountId
       );
       return NextResponse.json({ ok: true });
     }
 
     const log = await runTwoWayCalendarSync(
       uid,
-      parsed.data.timezone || "UTC"
+      parsed.data.timezone || "UTC",
+      parsed.data.accountId
     );
     return NextResponse.json({ ok: true, log });
   } catch (err) {
@@ -59,4 +67,3 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }
-

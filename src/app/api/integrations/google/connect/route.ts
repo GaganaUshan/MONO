@@ -14,18 +14,28 @@ export async function POST(req: NextRequest) {
     if (!env.configured) {
       return NextResponse.json(
         {
-          error: "Google OAuth & Firebase Admin credentials are not configured yet.",
+          error:
+            "Google OAuth & Firebase Admin credentials are not configured yet.",
           missingEnv: env.missingEnv,
         },
         { status: 503 }
       );
     }
 
-    const state = signOAuthState(uid, env.encryptionSecret);
+    const body = (await req.json().catch(() => ({}))) as {
+      spaceId?: string | null;
+    };
+    const spaceId =
+      typeof body.spaceId === "string" && body.spaceId.trim()
+        ? body.spaceId.trim()
+        : null;
+
+    const state = signOAuthState(uid, env.encryptionSecret, spaceId);
     const url = buildGoogleAuthUrl(state, origin);
     return NextResponse.json({ url });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unable to start OAuth.";
+    const message =
+      err instanceof Error ? err.message : "Unable to start OAuth.";
     return NextResponse.json({ error: message }, { status: 401 });
   }
 }

@@ -16,7 +16,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await disconnectGoogleIntegration(uid);
+    const body = (await req.json().catch(() => ({}))) as {
+      accountId?: string;
+    };
+    await disconnectGoogleIntegration(uid, body.accountId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     const message =
@@ -24,4 +27,3 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }
-

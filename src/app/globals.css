@@ -2302,3 +2302,28 @@ a:focus-visible {
     bottom: 72px;
   }
 }
+
+/* ---------- Multi-Account Google Sync Cards ---------- */
+.account-sync-card {
+  border: 1px solid var(--line);
+  background: var(--bg-elevated);
+  border-radius: 14px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.account-sync-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.space-sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

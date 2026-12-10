@@ -10,9 +10,11 @@ import {
   KeyRound,
   Link2,
   Palette,
+  Plus,
   RefreshCw,
   RotateCcw,
   Sliders,
+  Star,
   Sun,
   Unlink,
   User as UserIcon,
@@ -23,8 +25,10 @@ import {
   normalizeHex,
 } from "@/lib/theme-utils";
 import {
+  GoogleAccountStatus,
   GoogleIntegrationStatus,
   PRIORITY_LABELS,
+  Space,
   TASK_PRIORITIES,
   TaskPriority,
   ThemeMode,
@@ -33,6 +37,7 @@ import {
 
 interface SettingsViewProps {
   user: User;
+  spaces: Space[];
   preferences: UserPreferences;
   onUpdateProfile: (displayName: string) => Promise<void>;
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
@@ -58,6 +63,7 @@ const TIMEZONES = [
 
 export function SettingsView({
   user,
+  spaces,
   preferences,
   onUpdateProfile,
   onUpdatePreferences,
@@ -123,14 +129,20 @@ export function SettingsView({
     }
   };
 
-  const handleConnectGoogle = async () => {
+  const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
+
+  const handleConnectGoogle = async (spaceId?: string | null) => {
     setGoogleBusy(true);
     setGoogleError("");
     try {
       const token = await user.getIdToken();
       const res = await fetch("/api/integrations/google/connect", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ spaceId: spaceId || null }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not start Google OAuth.");
@@ -143,19 +155,23 @@ export function SettingsView({
     }
   };
 
-  const handleDisconnectGoogle = async () => {
+  const handleDisconnectGoogle = async (accountId: string, email: string) => {
     setGoogleBusy(true);
     setGoogleError("");
     try {
       const token = await user.getIdToken();
       const res = await fetch("/api/integrations/google/disconnect", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ accountId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Disconnect failed.");
       await fetchGoogleStatus();
-      onAfterCalendarSync("Google Calendar disconnected.");
+      onAfterCalendarSync(`Disconnected ${email || "Google account"}.`);
     } catch (err) {
       setGoogleError(
         err instanceof Error ? err.message : "Could not disconnect."
@@ -165,8 +181,18 @@ export function SettingsView({
     }
   };
 
-  const handleSelectCalendar = async (calendarId: string) => {
-    const cal = googleStatus?.calendars.find((c) => c.id === calendarId);
+  const handleUpdateAccount = async (
+    accountId: string,
+    patch: {
+      selectedCalendarId?: string;
+      selectedCalendarName?: string;
+      spaceId?: string | null;
+      syncTwoWay?: boolean;
+      isMain?: boolean;
+      mirrorToMain?: boolean;
+    },
+    successText?: string
+  ) => {
     setGoogleBusy(true);
     setGoogleError("");
     try {
@@ -177,15 +203,12 @@ export function SettingsView({
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          selectedCalendarId: calendarId,
-          selectedCalendarName: cal?.summary || calendarId,
-        }),
+        body: JSON.stringify({ accountId, ...patch }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not update calendar.");
+      if (!res.ok) throw new Error(data.error || "Could not update settings.");
       await fetchGoogleStatus();
-      onAfterCalendarSync("Synced calendar updated.");
+      if (successText) onAfterCalendarSync(successText);
     } catch (err) {
       setGoogleError(err instanceof Error ? err.message : "Update failed.");
     } finally {
@@ -193,26 +216,9 @@ export function SettingsView({
     }
   };
 
-  const handleToggleTwoWay = async (syncTwoWay: boolean) => {
+  const handleSyncNow = async (accountId?: string, label?: string) => {
     setGoogleBusy(true);
-    try {
-      const token = await user.getIdToken();
-      await fetch("/api/integrations/google/calendars", {
-        method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ syncTwoWay }),
-      });
-      await fetchGoogleStatus();
-    } finally {
-      setGoogleBusy(false);
-    }
-  };
-
-  const handleSyncNow = async () => {
-    setGoogleBusy(true);
+    setSyncingAccountId(accountId || "all");
     setGoogleError("");
     try {
       const token = await user.getIdToken();
@@ -222,22 +228,29 @@ export function SettingsView({
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ timezone: preferences.timezone }),
+        body: JSON.stringify({
+          timezone: preferences.timezone,
+          accountId: accountId || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Sync failed.");
       await fetchGoogleStatus();
       onAfterCalendarSync(
-        `Synced: ${data.log.pushed} pushed, ${data.log.pulled} pulled, ${data.log.conflicts} conflict(s).`
+        `${label || "All calendars"} synced: ${data.log.pushed} pushed, ${data.log.pulled} pulled${
+          data.log.deleted ? `, ${data.log.deleted} removed` : ""
+        }.`
       );
     } catch (err) {
       setGoogleError(err instanceof Error ? err.message : "Sync failed.");
     } finally {
       setGoogleBusy(false);
+      setSyncingAccountId(null);
     }
   };
 
   const handleResolveConflict = async (
+    accountId: string,
     conflictId: string,
     resolution: "mono" | "google"
   ) => {
@@ -251,7 +264,7 @@ export function SettingsView({
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          resolveConflict: { conflictId, resolution },
+          resolveConflict: { accountId, conflictId, resolution },
         }),
       });
       if (!res.ok) throw new Error("Could not resolve conflict.");
@@ -520,24 +533,49 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Google Calendar Two-Way Sync */}
+      {/* Google Calendar Multi-Account & Per-Space Sync */}
       <div className="panel">
-        <div className="panel-header">
+        <div className="panel-header" style={{ flexWrap: "wrap" }}>
           <h2>
             <Calendar size={16} style={{ color: "var(--accent)" }} />
-            Google Calendar — Two-Way Sync
+            Google Calendar — Accounts &amp; Spaces
           </h2>
-          {googleStatus?.connected ? (
-            <span className="pill priority-medium">Connected</span>
-          ) : (
-            <span className="pill">
-              {googleStatus?.configured ? "Disconnected" : "Setup needed"}
-            </span>
-          )}
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            {googleStatus?.connected && (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => handleConnectGoogle(null)}
+                  disabled={googleBusy}
+                >
+                  <Plus size={14} />
+                  Add Google Account
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  onClick={() => handleSyncNow()}
+                  disabled={googleBusy}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={syncingAccountId === "all" ? "spin" : ""}
+                  />
+                  {syncingAccountId === "all" ? "Syncing all…" : "Sync all"}
+                </button>
+              </>
+            )}
+            {!googleStatus?.connected && (
+              <span className="pill">
+                {googleStatus?.configured ? "Disconnected" : "Setup needed"}
+              </span>
+            )}
+          </div>
         </div>
 
         {googleLoading ? (
-          <p className="muted">Checking Google Calendar integration…</p>
+          <p className="muted">Checking Google Calendar integrations…</p>
         ) : !googleStatus?.configured ? (
           <div style={{ display: "grid", gap: 12 }}>
             <p className="muted" style={{ fontSize: 13 }}>
@@ -564,15 +602,15 @@ export function SettingsView({
         ) : !googleStatus.connected ? (
           <div style={{ display: "grid", gap: 14 }}>
             <p className="muted" style={{ fontSize: 13 }}>
-              Connect your own Google account to sync scheduled MONO tasks with
-              Google Calendar. Only your authenticated account can access your
-              calendar tokens.
+              Connect one or more Google accounts (for example, Personal and Work
+              emails) and assign each to a Space. You can also mirror space tasks
+              into your Main calendar without creating duplicates.
             </p>
             <div>
               <button
                 type="button"
                 className="btn-primary-sm"
-                onClick={handleConnectGoogle}
+                onClick={() => handleConnectGoogle(null)}
                 disabled={googleBusy}
               >
                 <Link2 size={14} />
@@ -581,142 +619,252 @@ export function SettingsView({
             </div>
           </div>
         ) : (
-          <div style={{ display: "grid", gap: 16 }}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: 12,
-              }}
-            >
-              <div>
-                <div style={{ fontWeight: 600 }}>
-                  {googleStatus.email || "Connected Google Account"}
-                </div>
-                <div className="muted" style={{ fontSize: 12.5 }}>
-                  Last sync:{" "}
-                  {googleStatus.lastSyncAt
-                    ? new Date(googleStatus.lastSyncAt).toLocaleString()
-                    : "Never synced yet"}
-                </div>
-              </div>
+          <div style={{ display: "grid", gap: 14 }}>
+            <p className="muted" style={{ fontSize: 12.5 }}>
+              Assign each Google account to a Space for individual two-way sync.
+              Non-main accounts can also mirror events one-way into your{" "}
+              <strong>Main</strong> calendar (loop-safe).
+            </p>
 
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="btn-primary-sm"
-                  onClick={handleSyncNow}
-                  disabled={googleBusy}
-                >
-                  <RefreshCw size={14} className={googleBusy ? "spin" : ""} />
-                  {googleBusy ? "Syncing…" : "Sync now"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-danger-sm"
-                  onClick={handleDisconnectGoogle}
-                  disabled={googleBusy}
-                >
-                  <Unlink size={14} />
-                  Disconnect
-                </button>
-              </div>
-            </div>
+            {googleStatus.accounts.map((acc: GoogleAccountStatus) => {
+              const mainAccount = googleStatus.accounts.find((a) => a.isMain);
+              const isSyncingThis = syncingAccountId === acc.accountId;
 
-            <div className="drawer-grid-2">
-              <div className="field" style={{ margin: 0 }}>
-                <label htmlFor="google-cal-select">Calendar to synchronize</label>
-                <select
-                  id="google-cal-select"
-                  value={googleStatus.selectedCalendarId || "primary"}
-                  onChange={(e) => handleSelectCalendar(e.target.value)}
-                  disabled={googleBusy}
-                >
-                  {googleStatus.calendars.length === 0 ? (
-                    <option value="primary">Primary Calendar</option>
-                  ) : (
-                    googleStatus.calendars.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.summary}
-                        {c.primary ? " (Primary)" : ""}
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>
-
-              <label className="toggle-row" style={{ alignSelf: "end" }}>
-                <span>Enable two-way sync (Google → MONO)</span>
-                <input
-                  type="checkbox"
-                  checked={googleStatus.syncTwoWay}
-                  onChange={(e) => handleToggleTwoWay(e.target.checked)}
-                  disabled={googleBusy}
-                />
-              </label>
-            </div>
-
-            {googleStatus.conflicts.length > 0 && (
-              <div style={{ display: "grid", gap: 8 }}>
-                <strong style={{ fontSize: 13 }}>
-                  Sync conflicts ({googleStatus.conflicts.length})
-                </strong>
-                {googleStatus.conflicts.map((c) => (
-                  <div className="task-row" key={c.id}>
-                    <div className="task-main">
-                      <span className="task-title">
-                        MONO: &ldquo;{c.monoTitle}&rdquo; vs Google: &ldquo;
-                        {c.googleTitle}&rdquo;
-                      </span>
-                      <span className="task-subline">
-                        Both edited since last sync
+              return (
+                <div className="account-sync-card" key={acc.accountId}>
+                  <div className="account-sync-top">
+                    <div style={{ display: "grid", gap: 3 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <strong style={{ fontSize: 14 }}>
+                          {acc.email || "Google Account"}
+                        </strong>
+                        {acc.isMain && (
+                          <span className="pill priority-medium">
+                            <Star size={10} fill="currentColor" />
+                            Main calendar
+                          </span>
+                        )}
+                      </div>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        Last sync:{" "}
+                        {acc.lastSyncAt
+                          ? new Date(acc.lastSyncAt).toLocaleString()
+                          : "Never synced yet"}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => handleResolveConflict(c.id, "mono")}
-                    >
-                      Keep MONO
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => handleResolveConflict(c.id, "google")}
-                    >
-                      Keep Google
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
 
-            {googleStatus.history.length > 0 && (
-              <div style={{ display: "grid", gap: 6 }}>
-                <span className="muted" style={{ fontSize: 12 }}>
-                  Recent sync history
-                </span>
-                {googleStatus.history.slice(0, 4).map((h) => (
-                  <div
-                    key={h.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      fontSize: 12,
-                      color: "var(--muted)",
-                    }}
-                  >
-                    <span>{new Date(h.at).toLocaleString()}</span>
-                    <span>
-                      +{h.pushed} pushed · +{h.pulled} pulled · {h.deleted}{" "}
-                      cancelled
-                    </span>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {!acc.isMain && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: "6px 10px", fontSize: 12 }}
+                          onClick={() =>
+                            handleUpdateAccount(
+                              acc.accountId,
+                              { isMain: true },
+                              `${acc.email} set as Main calendar.`
+                            )
+                          }
+                          disabled={googleBusy}
+                        >
+                          Set as Main
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: "6px 10px", fontSize: 12 }}
+                        onClick={() => handleSyncNow(acc.accountId, acc.email)}
+                        disabled={googleBusy}
+                      >
+                        <RefreshCw
+                          size={13}
+                          className={isSyncingThis ? "spin" : ""}
+                        />
+                        {isSyncingThis ? "Syncing…" : "Sync"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-danger-sm"
+                        style={{ padding: "6px 10px", fontSize: 12 }}
+                        onClick={() =>
+                          handleDisconnectGoogle(acc.accountId, acc.email)
+                        }
+                        disabled={googleBusy}
+                      >
+                        <Unlink size={13} />
+                        Disconnect
+                      </button>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
+
+                  <div className="drawer-grid-2">
+                    <div className="field" style={{ margin: 0 }}>
+                      <label htmlFor={`space-${acc.accountId}`}>
+                        Assigned Space
+                      </label>
+                      <select
+                        id={`space-${acc.accountId}`}
+                        value={acc.spaceId || ""}
+                        onChange={(e) =>
+                          handleUpdateAccount(
+                            acc.accountId,
+                            { spaceId: e.target.value || null },
+                            "Space assignment updated."
+                          )
+                        }
+                        disabled={googleBusy}
+                      >
+                        <option value="">All unlinked spaces</option>
+                        {spaces.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field" style={{ margin: 0 }}>
+                      <label htmlFor={`cal-${acc.accountId}`}>
+                        Google Calendar
+                      </label>
+                      <select
+                        id={`cal-${acc.accountId}`}
+                        value={acc.selectedCalendarId || "primary"}
+                        onChange={(e) => {
+                          const cal = acc.calendars.find(
+                            (c) => c.id === e.target.value
+                          );
+                          handleUpdateAccount(
+                            acc.accountId,
+                            {
+                              selectedCalendarId: e.target.value,
+                              selectedCalendarName:
+                                cal?.summary || e.target.value,
+                            },
+                            "Synced calendar updated."
+                          );
+                        }}
+                        disabled={googleBusy}
+                      >
+                        {acc.calendars.length === 0 ? (
+                          <option value="primary">Primary Calendar</option>
+                        ) : (
+                          acc.calendars.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.summary}
+                              {c.primary ? " (Primary)" : ""}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="drawer-grid-2">
+                    <label className="toggle-row">
+                      <span>Two-way sync (Google → MONO)</span>
+                      <input
+                        type="checkbox"
+                        checked={acc.syncTwoWay}
+                        onChange={(e) =>
+                          handleUpdateAccount(acc.accountId, {
+                            syncTwoWay: e.target.checked,
+                          })
+                        }
+                        disabled={googleBusy}
+                      />
+                    </label>
+
+                    {!acc.isMain && mainAccount && (
+                      <label className="toggle-row">
+                        <span>
+                          Mirror tasks to Main ({mainAccount.email.split("@")[0]})
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={acc.mirrorToMain}
+                          onChange={(e) =>
+                            handleUpdateAccount(acc.accountId, {
+                              mirrorToMain: e.target.checked,
+                            })
+                          }
+                          disabled={googleBusy}
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  {acc.conflicts.length > 0 && (
+                    <div style={{ display: "grid", gap: 8 }}>
+                      <strong style={{ fontSize: 12.5 }}>
+                        Sync conflicts ({acc.conflicts.length})
+                      </strong>
+                      {acc.conflicts.map((c) => (
+                        <div className="task-row" key={c.id}>
+                          <div className="task-main">
+                            <span className="task-title">
+                              MONO: &ldquo;{c.monoTitle}&rdquo; vs Google: &ldquo;
+                              {c.googleTitle}&rdquo;
+                            </span>
+                            <span className="task-subline">
+                              Both edited since last sync
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() =>
+                              handleResolveConflict(acc.accountId, c.id, "mono")
+                            }
+                          >
+                            Keep MONO
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() =>
+                              handleResolveConflict(acc.accountId, c.id, "google")
+                            }
+                          >
+                            Keep Google
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {acc.history.length > 0 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: 11.5,
+                        color: "var(--muted)",
+                        paddingTop: 4,
+                        borderTop: "1px solid var(--line)",
+                      }}
+                    >
+                      <span>
+                        Latest sync: {new Date(acc.history[0].at).toLocaleString()}
+                      </span>
+                      <span>
+                        +{acc.history[0].pushed} pushed · +{acc.history[0].pulled}{" "}
+                        pulled · {acc.history[0].deleted} removed
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 

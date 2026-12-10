@@ -1,14 +1,31 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { Check, FolderKanban, Pencil, Plus, Trash2, X } from "lucide-react";
-import { Space, Task, spaceInputSchema } from "@/types/mono";
+import {
+  Calendar,
+  Check,
+  FolderKanban,
+  Link2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  GoogleAccountStatus,
+  Space,
+  Task,
+  spaceInputSchema,
+} from "@/types/mono";
 import { TaskRow } from "./task-row";
 
 interface SpacesViewProps {
   spaces: Space[];
   tasks: Task[];
   selectedSpaceId: string | null;
+  googleAccounts?: GoogleAccountStatus[];
+  syncingCalendar?: boolean;
   onSelectSpace: (spaceId: string | null) => void;
   onCreateSpace: (name: string, description: string) => Promise<void>;
   onRenameSpace: (spaceId: string, name: string) => Promise<void>;
@@ -16,6 +33,8 @@ interface SpacesViewProps {
     space: Space,
     action: { mode: "move"; targetSpaceId: string } | { mode: "delete" }
   ) => Promise<void>;
+  onConnectGoogleForSpace?: (spaceId: string) => Promise<void>;
+  onSyncGoogleAccount?: (accountId: string, label: string) => Promise<void>;
   onToggleTask: (task: Task) => void;
   onEditTask: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
@@ -25,10 +44,14 @@ export function SpacesView({
   spaces,
   tasks,
   selectedSpaceId,
+  googleAccounts = [],
+  syncingCalendar = false,
   onSelectSpace,
   onCreateSpace,
   onRenameSpace,
   onDeleteSpace,
+  onConnectGoogleForSpace,
+  onSyncGoogleAccount,
   onToggleTask,
   onEditTask,
   onDeleteTask,
@@ -251,6 +274,55 @@ export function SpacesView({
                   {space.description}
                 </p>
               )}
+
+              {(() => {
+                const linkedAcc = googleAccounts.find(
+                  (a) => a.spaceId === space.id
+                );
+                return (
+                  <div className="space-sync-row">
+                    {linkedAcc ? (
+                      <>
+                        <span className="pill" style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          <Calendar size={11} />
+                          {linkedAcc.email}
+                        </span>
+                        {onSyncGoogleAccount && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            title={`Sync ${space.name} (${linkedAcc.email})`}
+                            onClick={() =>
+                              onSyncGoogleAccount(
+                                linkedAcc.accountId,
+                                space.name
+                              )
+                            }
+                            disabled={syncingCalendar}
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={syncingCalendar ? "spin" : ""}
+                            />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      onConnectGoogleForSpace && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: "4px 9px", fontSize: 11.5 }}
+                          onClick={() => onConnectGoogleForSpace(space.id)}
+                        >
+                          <Link2 size={11} />
+                          Link Google Calendar (optional)
+                        </button>
+                      )
+                    )}
+                  </div>
+                );
+              })()}
 
               <div
                 style={{

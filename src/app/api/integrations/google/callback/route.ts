@@ -25,8 +25,8 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { uid } = verifyOAuthState(state, env.encryptionSecret);
-    await exchangeCodeAndStoreIntegration(uid, code, origin);
+    const { uid, spaceId } = verifyOAuthState(state, env.encryptionSecret);
+    await exchangeCodeAndStoreIntegration(uid, code, origin, spaceId);
     return NextResponse.redirect(`${baseRedirect}&google=connected`);
   } catch (err) {
     const message =

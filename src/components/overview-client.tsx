@@ -369,6 +369,10 @@ export function OverviewClient() {
                 : null,
             archived: Boolean(data.archived),
             syncSource: data.syncSource === "google" ? "google" : "mono",
+            googleAccountId:
+              typeof data.googleAccountId === "string"
+                ? data.googleAccountId
+                : null,
             googleCalendarId:
               typeof data.googleCalendarId === "string"
                 ? data.googleCalendarId
@@ -686,7 +690,10 @@ export function OverviewClient() {
     }
   };
 
-  const handleQuickCalendarSync = async () => {
+  const handleQuickCalendarSync = async (
+    accountId?: string,
+    label?: string
+  ) => {
     if (!googleStatus?.connected) {
       setActiveView("settings");
       return;
@@ -700,15 +707,18 @@ export function OverviewClient() {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ timezone: preferences.timezone }),
+        body: JSON.stringify({
+          timezone: preferences.timezone,
+          accountId: accountId || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Sync failed.");
-      setPendingDeleteSync(0);
+      if (!accountId) setPendingDeleteSync(0);
       await refreshGoogleStatus(user);
       showToast(
         "success",
-        `Calendar synced: ${data.log.pushed} pushed, ${data.log.pulled} pulled${
+        `${label || "Calendars"} synced: ${data.log.pushed} pushed, ${data.log.pulled} pulled${
           data.log.deleted ? `, ${data.log.deleted} removed` : ""
         }.`
       );
@@ -719,6 +729,28 @@ export function OverviewClient() {
       );
     } finally {
       setSyncingCalendar(false);
+    }
+  };
+
+  const handleConnectGoogleForSpace = async (spaceId: string) => {
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/integrations/google/connect", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ spaceId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not start Google OAuth.");
+      window.location.assign(data.url);
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Could not connect Google account."
+      );
     }
   };
 
@@ -1105,7 +1137,7 @@ export function OverviewClient() {
                 pendingSyncCount > 0 ? "needs-sync" : ""
               } ${googleStatus?.connected ? "is-connected" : ""}`}
               style={{ padding: "6px 10px", fontSize: 12 }}
-              onClick={handleQuickCalendarSync}
+              onClick={() => handleQuickCalendarSync()}
               disabled={syncingCalendar}
               title={
                 googleStatus?.connected
@@ -1186,7 +1218,7 @@ export function OverviewClient() {
               className={`sync-pill-btn ${
                 pendingSyncCount > 0 ? "needs-sync" : ""
               } ${googleStatus?.connected ? "is-connected" : ""}`}
-              onClick={handleQuickCalendarSync}
+              onClick={() => handleQuickCalendarSync()}
               disabled={syncingCalendar}
               title={
                 googleStatus?.connected
@@ -1830,10 +1862,14 @@ export function OverviewClient() {
             spaces={spaces}
             tasks={filteredTasks}
             selectedSpaceId={selectedSpaceId}
+            googleAccounts={googleStatus?.accounts || []}
+            syncingCalendar={syncingCalendar}
             onSelectSpace={setSelectedSpaceId}
             onCreateSpace={handleCreateSpace}
             onRenameSpace={handleRenameSpace}
             onDeleteSpace={handleDeleteSpace}
+            onConnectGoogleForSpace={handleConnectGoogleForSpace}
+            onSyncGoogleAccount={handleQuickCalendarSync}
             onToggleTask={handleToggleTask}
             onEditTask={setEditingTask}
             onDeleteTask={handleDeleteTask}
@@ -1871,6 +1907,7 @@ export function OverviewClient() {
         {activeView === "settings" && (
           <SettingsView
             user={user}
+            spaces={spaces}
             preferences={preferences}
             onUpdateProfile={async (name) => {
               await updateProfile(user, { displayName: name });

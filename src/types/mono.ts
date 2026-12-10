@@ -69,6 +69,7 @@ export interface Task {
   reminderMinutes?: number | null; // e.g., 10, 30, 60, 1440
   archived?: boolean;
   syncSource?: "mono" | "google";
+  googleAccountId?: string | null;
   googleCalendarId?: string | null;
   googleEventId?: string | null;
   createdAt?: unknown;
@@ -133,10 +134,28 @@ export interface SyncLogEntry {
   message?: string;
 }
 
+export interface GoogleAccountStatus {
+  accountId: string;
+  email: string;
+  selectedCalendarId: string;
+  selectedCalendarName: string;
+  spaceId: string | null;
+  isMain: boolean;
+  mirrorToMain: boolean;
+  syncTwoWay: boolean;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  calendars: GoogleCalendarItem[];
+  conflicts: SyncConflict[];
+  history: SyncLogEntry[];
+}
+
 export interface GoogleIntegrationStatus {
   configured: boolean;
   missingEnv: string[];
   connected: boolean;
+  accounts: GoogleAccountStatus[];
+  mainAccountId: string | null;
   email: string | null;
   selectedCalendarId: string | null;
   selectedCalendarName: string | null;

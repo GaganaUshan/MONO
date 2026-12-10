@@ -1,4 +1,6 @@
+import crypto from "crypto";
 import {
+  GoogleAccountStatus,
   GoogleCalendarItem,
   GoogleIntegrationStatus,
   SyncConflict,
@@ -27,6 +29,9 @@ interface StoredGoogleIntegration extends Record<string, unknown> {
   encryptedTokens: string;
   selectedCalendarId: string | null;
   selectedCalendarName: string | null;
+  spaceId?: string | null;
+  isMain?: boolean;
+  mirrorToMain?: boolean;
   syncTwoWay: boolean;
   syncToken: string | null;
   lastSyncAt: string | null;
@@ -37,8 +42,12 @@ interface StoredGoogleIntegration extends Record<string, unknown> {
 
 interface CalendarMapping extends Record<string, unknown> {
   taskId: string;
+  accountId?: string;
   googleEventId: string;
   calendarId: string;
+  mirrorAccountId?: string | null;
+  mirrorCalendarId?: string | null;
+  mirrorEventId?: string | null;
   etag?: string;
   lastTaskUpdatedAt?: string;
   lastGoogleUpdatedAt?: string;
@@ -54,6 +63,9 @@ interface GoogleEvent {
   updated?: string;
   start?: { date?: string; dateTime?: string };
   end?: { date?: string; dateTime?: string };
+  extendedProperties?: {
+    private?: Record<string, string>;
+  };
 }
 
 const GOOGLE_SCOPES = [
@@ -62,12 +74,34 @@ const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/userinfo.email",
 ];
 
-function integrationDocPath(uid: string): string {
-  return `users/${uid}/private_integrations/google`;
+function integrationsCollection(uid: string): string {
+  return `users/${uid}/private_integrations`;
+}
+
+function integrationDocPath(uid: string, accountId: string): string {
+  return `users/${uid}/private_integrations/${accountId}`;
 }
 
 function mappingDocPath(uid: string, taskId: string): string {
   return `users/${uid}/calendar_mappings/${taskId}`;
+}
+
+function makeAccountId(email: string): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(email.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 14);
+  return `acc_${hash}`;
+}
+
+async function listStoredIntegrations(
+  uid: string
+): Promise<Array<StoredGoogleIntegration & { id: string }>> {
+  const docs = await fsListCollection<StoredGoogleIntegration>(
+    integrationsCollection(uid)
+  );
+  return docs.filter((d) => Boolean(d.encryptedTokens));
 }
 
 export function getGoogleRedirectUri(requestOrigin?: string): string {
@@ -75,14 +109,17 @@ export function getGoogleRedirectUri(requestOrigin?: string): string {
   return `${appUrl}/api/integrations/google/callback`;
 }
 
-export function buildGoogleAuthUrl(state: string, requestOrigin?: string): string {
+export function buildGoogleAuthUrl(
+  state: string,
+  requestOrigin?: string
+): string {
   const env = getServerEnvStatus(requestOrigin);
   const params = new URLSearchParams({
     client_id: env.googleClientId,
     redirect_uri: getGoogleRedirectUri(requestOrigin),
     response_type: "code",
     access_type: "offline",
-    prompt: "consent",
+    prompt: "select_account consent",
     include_granted_scopes: "true",
     scope: GOOGLE_SCOPES.join(" "),
     state,
@@ -93,7 +130,8 @@ export function buildGoogleAuthUrl(state: string, requestOrigin?: string): strin
 export async function exchangeCodeAndStoreIntegration(
   uid: string,
   code: string,
-  requestOrigin?: string
+  requestOrigin?: string,
+  spaceId?: string | null
 ): Promise<void> {
   const env = getServerEnvStatus(requestOrigin);
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -125,12 +163,27 @@ export async function exchangeCodeAndStoreIntegration(
     ? ((await userRes.json()) as { email?: string })
     : {};
 
-  const existing = await fsGetDoc<StoredGoogleIntegration>(integrationDocPath(uid));
+  const email = (profile.email || "").trim();
+  const allExisting = await listStoredIntegrations(uid);
+
+  // Reuse doc if reconnecting the same email; otherwise create a dedicated accountId
+  const matchingExisting = email
+    ? allExisting.find(
+        (a) => (a.email || "").toLowerCase() === email.toLowerCase()
+      )
+    : allExisting[0];
+
+  const accountId = matchingExisting
+    ? matchingExisting.id
+    : email
+      ? makeAccountId(email)
+      : "google";
+
   let refreshToken = tokens.refresh_token || "";
-  if (!refreshToken && existing?.encryptedTokens) {
+  if (!refreshToken && matchingExisting?.encryptedTokens) {
     try {
       const prev = decryptJson<EncryptedTokenRecord>(
-        existing.encryptedTokens,
+        matchingExisting.encryptedTokens,
         env.encryptionSecret
       );
       refreshToken = prev.refreshToken;
@@ -148,30 +201,54 @@ export async function exchangeCodeAndStoreIntegration(
     env.encryptionSecret
   );
 
-  await fsSetDoc(integrationDocPath(uid), {
-    email: profile.email || existing?.email || "",
+  // If spaceId was requested, detach that spaceId from any other account
+  if (spaceId) {
+    for (const other of allExisting) {
+      if (other.id !== accountId && other.spaceId === spaceId) {
+        await fsPatchFields(integrationDocPath(uid, other.id), {
+          spaceId: null,
+        });
+      }
+    }
+  }
+
+  const hasAnyMain = allExisting.some((a) => a.isMain && a.id !== accountId);
+  const isMain = matchingExisting?.isMain ?? !hasAnyMain;
+
+  await fsSetDoc(integrationDocPath(uid, accountId), {
+    email: email || matchingExisting?.email || "",
     encryptedTokens,
-    selectedCalendarId: existing?.selectedCalendarId || "primary",
-    selectedCalendarName: existing?.selectedCalendarName || "Primary Calendar",
-    syncTwoWay: existing?.syncTwoWay ?? true,
-    syncToken: existing?.syncToken || null,
-    lastSyncAt: existing?.lastSyncAt || null,
+    selectedCalendarId: matchingExisting?.selectedCalendarId || "primary",
+    selectedCalendarName:
+      matchingExisting?.selectedCalendarName || "Primary Calendar",
+    spaceId:
+      spaceId !== undefined
+        ? spaceId
+        : matchingExisting?.spaceId ?? null,
+    isMain,
+    mirrorToMain: matchingExisting?.mirrorToMain ?? !isMain,
+    syncTwoWay: matchingExisting?.syncTwoWay ?? true,
+    syncToken: matchingExisting?.syncToken || null,
+    lastSyncAt: matchingExisting?.lastSyncAt || null,
     lastError: null,
-    conflicts: existing?.conflicts || [],
-    history: existing?.history || [],
+    conflicts: matchingExisting?.conflicts || [],
+    history: matchingExisting?.history || [],
   });
 }
 
-async function getValidAccessToken(uid: string): Promise<{
+async function getValidAccessToken(
+  uid: string,
+  accountId: string
+): Promise<{
   accessToken: string;
-  integration: StoredGoogleIntegration;
+  integration: StoredGoogleIntegration & { id: string };
 }> {
   const env = getServerEnvStatus();
   const integration = await fsGetDoc<StoredGoogleIntegration>(
-    integrationDocPath(uid)
+    integrationDocPath(uid, accountId)
   );
   if (!integration || !integration.encryptedTokens) {
-    throw new Error("Google Calendar is not connected.");
+    throw new Error("Google Calendar account is not connected.");
   }
 
   const record = decryptJson<EncryptedTokenRecord>(
@@ -184,7 +261,9 @@ async function getValidAccessToken(uid: string): Promise<{
   }
 
   if (!record.refreshToken) {
-    throw new Error("Google refresh token missing. Please reconnect Google Calendar.");
+    throw new Error(
+      `Refresh token missing for ${integration.email || accountId}. Please reconnect.`
+    );
   }
 
   const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -199,11 +278,12 @@ async function getValidAccessToken(uid: string): Promise<{
   });
 
   if (!res.ok) {
-    await fsSetDoc(integrationDocPath(uid), {
-      ...integration,
-      lastError: "Access was revoked or expired. Please reconnect Google Calendar.",
+    await fsPatchFields(integrationDocPath(uid, accountId), {
+      lastError: "Access was revoked or expired. Please reconnect.",
     });
-    throw new Error("Google access expired or was revoked. Please reconnect.");
+    throw new Error(
+      `Google access expired for ${integration.email || accountId}. Please reconnect.`
+    );
   }
 
   const refreshed = (await res.json()) as {
@@ -219,8 +299,7 @@ async function getValidAccessToken(uid: string): Promise<{
     env.encryptionSecret
   );
 
-  await fsSetDoc(integrationDocPath(uid), {
-    ...integration,
+  await fsPatchFields(integrationDocPath(uid, accountId), {
     encryptedTokens: updatedEncrypted,
     lastError: null,
   });
@@ -229,9 +308,17 @@ async function getValidAccessToken(uid: string): Promise<{
 }
 
 export async function listGoogleCalendars(
-  uid: string
+  uid: string,
+  accountId?: string
 ): Promise<GoogleCalendarItem[]> {
-  const { accessToken } = await getValidAccessToken(uid);
+  let targetId = accountId;
+  if (!targetId) {
+    const all = await listStoredIntegrations(uid);
+    targetId = all.find((a) => a.isMain)?.id || all[0]?.id;
+  }
+  if (!targetId) return [];
+
+  const { accessToken } = await getValidAccessToken(uid, targetId);
   const res = await fetch(
     "https://www.googleapis.com/calendar/v3/users/me/calendarList",
     {
@@ -256,106 +343,180 @@ export async function getGoogleStatus(
   uid: string
 ): Promise<GoogleIntegrationStatus> {
   const env = getServerEnvStatus();
-  if (!env.configured) {
-    return {
-      configured: false,
-      missingEnv: env.missingEnv,
-      connected: false,
-      email: null,
-      selectedCalendarId: null,
-      selectedCalendarName: null,
-      syncTwoWay: true,
-      lastSyncAt: null,
-      lastError: null,
-      calendars: [],
-      conflicts: [],
-      history: [],
-    };
-  }
+  const empty: GoogleIntegrationStatus = {
+    configured: env.configured,
+    missingEnv: env.missingEnv,
+    connected: false,
+    accounts: [],
+    mainAccountId: null,
+    email: null,
+    selectedCalendarId: null,
+    selectedCalendarName: null,
+    syncTwoWay: true,
+    lastSyncAt: null,
+    lastError: null,
+    calendars: [],
+    conflicts: [],
+    history: [],
+  };
 
-  const integration = await fsGetDoc<StoredGoogleIntegration>(
-    integrationDocPath(uid)
+  if (!env.configured) return empty;
+
+  const stored = await listStoredIntegrations(uid);
+  if (stored.length === 0) return empty;
+
+  const hasExplicitMain = stored.some((s) => s.isMain);
+
+  const accounts: GoogleAccountStatus[] = await Promise.all(
+    stored.map(async (item, index) => {
+      let calendars: GoogleCalendarItem[] = [];
+      let lastError = item.lastError || null;
+      try {
+        calendars = await listGoogleCalendars(uid, item.id);
+      } catch (err) {
+        lastError =
+          err instanceof Error ? err.message : "Could not load calendars.";
+      }
+
+      const isMain = hasExplicitMain ? Boolean(item.isMain) : index === 0;
+      return {
+        accountId: item.id,
+        email: item.email || "",
+        selectedCalendarId: item.selectedCalendarId || "primary",
+        selectedCalendarName: item.selectedCalendarName || "Primary Calendar",
+        spaceId: item.spaceId ?? null,
+        isMain,
+        mirrorToMain: item.mirrorToMain ?? !isMain,
+        syncTwoWay: item.syncTwoWay ?? true,
+        lastSyncAt: item.lastSyncAt || null,
+        lastError,
+        calendars,
+        conflicts: item.conflicts || [],
+        history: (item.history || []).slice(0, 8),
+      };
+    })
   );
-  if (!integration) {
-    return {
-      configured: true,
-      missingEnv: [],
-      connected: false,
-      email: null,
-      selectedCalendarId: null,
-      selectedCalendarName: null,
-      syncTwoWay: true,
-      lastSyncAt: null,
-      lastError: null,
-      calendars: [],
-      conflicts: [],
-      history: [],
-    };
-  }
 
-  let calendars: GoogleCalendarItem[] = [];
-  let lastError = integration.lastError || null;
-  try {
-    calendars = await listGoogleCalendars(uid);
-  } catch (err) {
-    lastError = err instanceof Error ? err.message : "Could not load calendars.";
-  }
+  // Sort Main account first, then alphabetically by email
+  accounts.sort((a, b) => {
+    if (a.isMain !== b.isMain) return a.isMain ? -1 : 1;
+    return a.email.localeCompare(b.email);
+  });
+
+  const primary = accounts[0];
+  const latestSyncAt =
+    accounts
+      .map((a) => a.lastSyncAt)
+      .filter((x): x is string => Boolean(x))
+      .sort()
+      .pop() || null;
 
   return {
     configured: true,
     missingEnv: [],
     connected: true,
-    email: integration.email || null,
-    selectedCalendarId: integration.selectedCalendarId || "primary",
-    selectedCalendarName: integration.selectedCalendarName || "Primary Calendar",
-    syncTwoWay: integration.syncTwoWay ?? true,
-    lastSyncAt: integration.lastSyncAt || null,
-    lastError,
-    calendars,
-    conflicts: integration.conflicts || [],
-    history: (integration.history || []).slice(0, 10),
+    accounts,
+    mainAccountId: primary.accountId,
+    email: primary.email || null,
+    selectedCalendarId: primary.selectedCalendarId,
+    selectedCalendarName: primary.selectedCalendarName,
+    syncTwoWay: primary.syncTwoWay,
+    lastSyncAt: latestSyncAt,
+    lastError: accounts.find((a) => a.lastError)?.lastError || null,
+    calendars: primary.calendars,
+    conflicts: accounts.flatMap((a) => a.conflicts),
+    history: primary.history,
   };
 }
 
 export async function updateGooglePreferences(
   uid: string,
   updates: {
+    accountId?: string;
     selectedCalendarId?: string;
     selectedCalendarName?: string;
+    spaceId?: string | null;
     syncTwoWay?: boolean;
+    isMain?: boolean;
+    mirrorToMain?: boolean;
   }
 ): Promise<void> {
-  const integration = await fsGetDoc<StoredGoogleIntegration>(
-    integrationDocPath(uid)
-  );
-  if (!integration) {
-    throw new Error("Google Calendar is not connected.");
+  const all = await listStoredIntegrations(uid);
+  const target = updates.accountId
+    ? all.find((a) => a.id === updates.accountId)
+    : all.find((a) => a.isMain) || all[0];
+
+  if (!target) {
+    throw new Error("Google Calendar account not found.");
+  }
+
+  if (updates.isMain) {
+    for (const other of all) {
+      if (other.id !== target.id && other.isMain) {
+        await fsPatchFields(integrationDocPath(uid, other.id), {
+          isMain: false,
+        });
+      }
+    }
+  }
+
+  if (updates.spaceId) {
+    for (const other of all) {
+      if (other.id !== target.id && other.spaceId === updates.spaceId) {
+        await fsPatchFields(integrationDocPath(uid, other.id), {
+          spaceId: null,
+        });
+      }
+    }
   }
 
   const calendarChanged =
     updates.selectedCalendarId &&
-    updates.selectedCalendarId !== integration.selectedCalendarId;
+    updates.selectedCalendarId !== target.selectedCalendarId;
 
-  await fsSetDoc(integrationDocPath(uid), {
-    ...integration,
-    selectedCalendarId:
-      updates.selectedCalendarId ?? integration.selectedCalendarId,
-    selectedCalendarName:
-      updates.selectedCalendarName ?? integration.selectedCalendarName,
-    syncTwoWay: updates.syncTwoWay ?? integration.syncTwoWay,
-    syncToken: calendarChanged ? null : integration.syncToken,
-  });
+  const patch: Record<string, unknown> = {};
+  if (updates.selectedCalendarId !== undefined) {
+    patch.selectedCalendarId = updates.selectedCalendarId;
+  }
+  if (updates.selectedCalendarName !== undefined) {
+    patch.selectedCalendarName = updates.selectedCalendarName;
+  }
+  if (updates.spaceId !== undefined) {
+    patch.spaceId = updates.spaceId;
+  }
+  if (updates.syncTwoWay !== undefined) {
+    patch.syncTwoWay = updates.syncTwoWay;
+  }
+  if (updates.isMain !== undefined) {
+    patch.isMain = updates.isMain;
+    if (updates.isMain) patch.mirrorToMain = false;
+  }
+  if (updates.mirrorToMain !== undefined) {
+    patch.mirrorToMain = updates.mirrorToMain;
+  }
+  if (calendarChanged) {
+    patch.syncToken = null;
+  }
+
+  await fsPatchFields(integrationDocPath(uid, target.id), patch);
 }
 
-export async function disconnectGoogleIntegration(uid: string): Promise<void> {
+export async function disconnectGoogleIntegration(
+  uid: string,
+  accountId?: string
+): Promise<void> {
   const env = getServerEnvStatus();
-  const integration = await fsGetDoc<StoredGoogleIntegration>(
-    integrationDocPath(uid)
-  );
-  if (integration?.encryptedTokens) {
+  const all = await listStoredIntegrations(uid);
+  const target = accountId
+    ? all.find((a) => a.id === accountId)
+    : all.find((a) => a.isMain) || all[0];
+
+  if (!target) return;
+
+  if (target.encryptedTokens) {
     try {
       const record = decryptJson<EncryptedTokenRecord>(
-        integration.encryptedTokens,
+        target.encryptedTokens,
         env.encryptionSecret
       );
       const tokenToRevoke = record.refreshToken || record.accessToken;
@@ -366,13 +527,27 @@ export async function disconnectGoogleIntegration(uid: string): Promise<void> {
         );
       }
     } catch {
-      // Proceed with local removal even if remote revoke fails
+      // Proceed with removal even if remote revoke fails
     }
   }
-  await fsDeleteDoc(integrationDocPath(uid));
+
+  await fsDeleteDoc(integrationDocPath(uid, target.id));
+
+  // If we removed the Main account, promote the next remaining account to Main
+  const remaining = all.filter((a) => a.id !== target.id);
+  if (target.isMain && remaining.length > 0) {
+    await fsPatchFields(integrationDocPath(uid, remaining[0].id), {
+      isMain: true,
+      mirrorToMain: false,
+    });
+  }
 }
 
-function buildGoogleEventBody(task: Task, timezone: string) {
+function buildGoogleEventBody(
+  task: Task,
+  timezone: string,
+  options?: { titlePrefix?: string; isMirror?: boolean }
+) {
   const date = task.dueDate!;
   const start = task.scheduledTime
     ? {
@@ -392,11 +567,20 @@ function buildGoogleEventBody(task: Task, timezone: string) {
       })()
     : { date };
 
+  const prefix = options?.titlePrefix ? `[${options.titlePrefix}] ` : "";
+  const baseTitle = `${prefix}${task.title}`;
+
   return {
-    summary: task.status === "completed" ? `[Done] ${task.title}` : task.title,
+    summary: task.status === "completed" ? `[Done] ${baseTitle}` : baseTitle,
     description: task.notes || undefined,
     start,
     end,
+    extendedProperties: {
+      private: {
+        monoTaskId: task.id,
+        ...(options?.isMirror ? { monoMirror: "true" } : {}),
+      },
+    },
   };
 }
 
@@ -415,11 +599,18 @@ function extractEventDate(event: GoogleEvent): {
   return { dueDate: null, scheduledTime: null };
 }
 
-export async function runTwoWayCalendarSync(
-  uid: string,
-  timezone = "UTC"
-): Promise<SyncLogEntry> {
-  const { accessToken, integration } = await getValidAccessToken(uid);
+async function syncSingleAccount(params: {
+  uid: string;
+  account: StoredGoogleIntegration & { id: string };
+  allAccounts: Array<StoredGoogleIntegration & { id: string }>;
+  mainAccount: (StoredGoogleIntegration & { id: string }) | null;
+  timezone: string;
+}): Promise<SyncLogEntry> {
+  const { uid, account, allAccounts, mainAccount, timezone } = params;
+  const { accessToken, integration } = await getValidAccessToken(
+    uid,
+    account.id
+  );
   const calendarId = integration.selectedCalendarId || "primary";
   const encodedCal = encodeURIComponent(calendarId);
 
@@ -429,9 +620,37 @@ export async function runTwoWayCalendarSync(
     fsListCollection<CalendarMapping>(`users/${uid}/calendar_mappings`),
   ]);
 
-  const defaultSpaceId = spaces[0]?.id || "personal";
-  const mappingByTask = new Map(mappings.map((m) => [m.id, m]));
-  const mappingByEvent = new Map(mappings.map((m) => [m.googleEventId, m]));
+  const spaceNameById = new Map(spaces.map((s) => [s.id, s.name]));
+  const defaultSpaceId = integration.spaceId || spaces[0]?.id || "personal";
+
+  // Determine which spaces have dedicated linked Google accounts
+  const boundSpaceIds = new Set(
+    allAccounts
+      .map((a) => a.spaceId)
+      .filter((s): s is string => typeof s === "string" && s.length > 0)
+  );
+
+  // Tasks eligible for THIS account:
+  // - If account is bound to a specific spaceId -> only tasks in that space
+  // - If account is unbound (spaceId == null) -> tasks in spaces that do NOT have another dedicated account
+  const eligibleTasks = tasks.filter((t) => {
+    if (!t.dueDate || t.archived) return false;
+    if (integration.spaceId) {
+      return t.spaceId === integration.spaceId;
+    }
+    return !boundSpaceIds.has(t.spaceId);
+  });
+
+  // Mappings belonging to THIS account (legacy mappings without accountId belong to main/first account)
+  const isDefaultLegacyOwner = !mainAccount || mainAccount.id === account.id;
+  const accountMappings = mappings.filter((m) =>
+    m.accountId ? m.accountId === account.id : isDefaultLegacyOwner
+  );
+
+  const mappingByTask = new Map(accountMappings.map((m) => [m.id, m]));
+  const mappingByEvent = new Map(
+    accountMappings.map((m) => [m.googleEventId, m])
+  );
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const taskByGoogleEventId = new Map(
     tasks
@@ -440,21 +659,54 @@ export async function runTwoWayCalendarSync(
   );
   const justPushedEventIds = new Set<string>();
 
+  // Prepare Main Calendar token if this is a non-main account with mirrorToMain enabled
+  const shouldMirrorToMain =
+    Boolean(mainAccount) &&
+    mainAccount!.id !== account.id &&
+    integration.mirrorToMain !== false;
+
+  let mainAccessToken: string | null = null;
+  let mainCalendarId: string | null = null;
+  if (shouldMirrorToMain && mainAccount) {
+    try {
+      const mainAuth = await getValidAccessToken(uid, mainAccount.id);
+      mainAccessToken = mainAuth.accessToken;
+      mainCalendarId = mainAuth.integration.selectedCalendarId || "primary";
+    } catch {
+      mainAccessToken = null;
+    }
+  }
+
   let pushed = 0;
   let pulled = 0;
   let deleted = 0;
   const conflicts: SyncConflict[] = [...(integration.conflicts || [])];
 
-  // 0. Clean up Google events for MONO tasks that were deleted locally
-  for (const mapping of mappings) {
+  // 0. Clean up Google events (and any Main Calendar mirror) for MONO tasks deleted locally
+  for (const mapping of accountMappings) {
     if (!taskById.has(mapping.id) && !mapping.deletedInGoogle) {
       await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(mapping.calendarId || calendarId)}/events/${encodeURIComponent(mapping.googleEventId)}`,
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
+          mapping.calendarId || calendarId
+        )}/events/${encodeURIComponent(mapping.googleEventId)}`,
         {
           method: "DELETE",
           headers: { Authorization: `Bearer ${accessToken}` },
         }
       ).catch(() => null);
+
+      if (mapping.mirrorEventId && mainAccessToken && mapping.mirrorCalendarId) {
+        await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
+            mapping.mirrorCalendarId
+          )}/events/${encodeURIComponent(mapping.mirrorEventId)}`,
+          {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${mainAccessToken}` },
+          }
+        ).catch(() => null);
+      }
+
       await fsDeleteDoc(mappingDocPath(uid, mapping.id));
       mappingByTask.delete(mapping.id);
       mappingByEvent.delete(mapping.googleEventId);
@@ -463,14 +715,45 @@ export async function runTwoWayCalendarSync(
     }
   }
 
-  // 1. MONO -> Google: push scheduled non-archived tasks
-  for (const task of tasks) {
-    if (!task.dueDate || task.archived) continue;
+  // Helper to upsert one-way mirror event on Main Calendar
+  const upsertMirrorOnMain = async (
+    task: Task,
+    existingMirrorEventId?: string | null
+  ): Promise<{ mirrorEventId: string; mirrorCalendarId: string } | null> => {
+    if (!shouldMirrorToMain || !mainAccessToken || !mainCalendarId || !mainAccount) {
+      return null;
+    }
+    const spaceLabel = spaceNameById.get(task.spaceId) || "Space";
+    const body = buildGoogleEventBody(task, timezone, {
+      titlePrefix: spaceLabel,
+      isMirror: true,
+    });
+    const encodedMainCal = encodeURIComponent(mainCalendarId);
+    const url = existingMirrorEventId
+      ? `https://www.googleapis.com/calendar/v3/calendars/${encodedMainCal}/events/${encodeURIComponent(
+          existingMirrorEventId
+        )}`
+      : `https://www.googleapis.com/calendar/v3/calendars/${encodedMainCal}/events`;
+
+    const res = await fetch(url, {
+      method: existingMirrorEventId ? "PATCH" : "POST",
+      headers: {
+        Authorization: `Bearer ${mainAccessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return null;
+    const ev = (await res.json()) as GoogleEvent;
+    return { mirrorEventId: ev.id, mirrorCalendarId: mainCalendarId };
+  };
+
+  // 1. MONO -> Google: push scheduled non-archived tasks belonging to this account
+  for (const task of eligibleTasks) {
     const mapping = mappingByTask.get(task.id);
 
     if (!mapping) {
-      if (task.googleEventId) {
-        // Already linked to a Google event (e.g., imported previously)
+      if (task.googleEventId && task.googleAccountId === account.id) {
         justPushedEventIds.add(task.googleEventId);
         continue;
       }
@@ -487,32 +770,45 @@ export async function runTwoWayCalendarSync(
       );
       if (res.ok) {
         const created = (await res.json()) as GoogleEvent;
+        const mirror = await upsertMirrorOnMain(task, null);
+
         const newMapping: CalendarMapping & { id: string } = {
           id: task.id,
           taskId: task.id,
+          accountId: account.id,
           googleEventId: created.id,
           calendarId,
+          mirrorAccountId: mirror ? mainAccount?.id || null : null,
+          mirrorCalendarId: mirror?.mirrorCalendarId || null,
+          mirrorEventId: mirror?.mirrorEventId || null,
           etag: created.etag || "",
           lastTaskUpdatedAt: String(task.updatedAt || new Date().toISOString()),
           lastGoogleUpdatedAt: created.updated || new Date().toISOString(),
         };
+
         await fsSetDoc(mappingDocPath(uid, task.id), {
           taskId: newMapping.taskId,
+          accountId: newMapping.accountId,
           googleEventId: newMapping.googleEventId,
           calendarId: newMapping.calendarId,
+          mirrorAccountId: newMapping.mirrorAccountId,
+          mirrorCalendarId: newMapping.mirrorCalendarId,
+          mirrorEventId: newMapping.mirrorEventId,
           etag: newMapping.etag,
           lastTaskUpdatedAt: newMapping.lastTaskUpdatedAt,
           lastGoogleUpdatedAt: newMapping.lastGoogleUpdatedAt,
         });
         await fsPatchFields(`users/${uid}/tasks/${task.id}`, {
+          googleAccountId: account.id,
           googleEventId: created.id,
           googleCalendarId: calendarId,
         });
-        // Update in-memory maps so Step 2 never creates a duplicate task
+
         mappingByTask.set(task.id, newMapping);
         mappingByEvent.set(created.id, newMapping);
         taskByGoogleEventId.set(created.id, {
           ...task,
+          googleAccountId: account.id,
           googleEventId: created.id,
           googleCalendarId: calendarId,
         });
@@ -525,9 +821,17 @@ export async function runTwoWayCalendarSync(
     if (mapping.deletedInGoogle) continue;
 
     const taskUpdated = String(task.updatedAt || "");
-    if (taskUpdated && mapping.lastTaskUpdatedAt && taskUpdated > mapping.lastTaskUpdatedAt) {
+    const needsMirrorBackfill = shouldMirrorToMain && !mapping.mirrorEventId;
+    if (
+      needsMirrorBackfill ||
+      (taskUpdated &&
+        mapping.lastTaskUpdatedAt &&
+        taskUpdated > mapping.lastTaskUpdatedAt)
+    ) {
       const res = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events/${encodeURIComponent(mapping.googleEventId)}`,
+        `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events/${encodeURIComponent(
+          mapping.googleEventId
+        )}`,
         {
           method: "PATCH",
           headers: {
@@ -539,16 +843,32 @@ export async function runTwoWayCalendarSync(
       );
       if (res.ok) {
         const updated = (await res.json()) as GoogleEvent;
+        const mirror = await upsertMirrorOnMain(
+          task,
+          mapping.mirrorEventId || null
+        );
+
         const updatedMapping = {
           ...mapping,
+          accountId: account.id,
+          mirrorAccountId: mirror
+            ? mainAccount?.id || null
+            : mapping.mirrorAccountId || null,
+          mirrorCalendarId:
+            mirror?.mirrorCalendarId || mapping.mirrorCalendarId || null,
+          mirrorEventId: mirror?.mirrorEventId || mapping.mirrorEventId || null,
           etag: updated.etag || mapping.etag || "",
-          lastTaskUpdatedAt: taskUpdated,
+          lastTaskUpdatedAt: taskUpdated || mapping.lastTaskUpdatedAt || "",
           lastGoogleUpdatedAt: updated.updated || new Date().toISOString(),
         };
         await fsSetDoc(mappingDocPath(uid, task.id), {
           taskId: updatedMapping.taskId,
+          accountId: updatedMapping.accountId,
           googleEventId: updatedMapping.googleEventId,
           calendarId: updatedMapping.calendarId,
+          mirrorAccountId: updatedMapping.mirrorAccountId,
+          mirrorCalendarId: updatedMapping.mirrorCalendarId,
+          mirrorEventId: updatedMapping.mirrorEventId,
           etag: updatedMapping.etag,
           lastTaskUpdatedAt: updatedMapping.lastTaskUpdatedAt,
           lastGoogleUpdatedAt: updatedMapping.lastGoogleUpdatedAt,
@@ -566,7 +886,10 @@ export async function runTwoWayCalendarSync(
 
   if (integration.syncTwoWay !== false) {
     const fetchEvents = async (syncTok: string | null) => {
-      const params = new URLSearchParams({ singleEvents: "true", maxResults: "100" });
+      const params = new URLSearchParams({
+        singleEvents: "true",
+        maxResults: "100",
+      });
       if (syncTok) {
         params.set("syncToken", syncTok);
       } else {
@@ -598,17 +921,15 @@ export async function runTwoWayCalendarSync(
 
       for (const ev of payload.items || []) {
         if (justPushedEventIds.has(ev.id)) continue;
+
+        // Loop guard: skip events mirrored by MONO from another Space onto Main Calendar
+        if (ev.extendedProperties?.private?.monoMirror === "true") continue;
+
         const existingMap = mappingByEvent.get(ev.id);
 
         if (ev.status === "cancelled") {
           if (existingMap) {
-            await fsSetDoc(mappingDocPath(uid, existingMap.taskId), {
-              taskId: existingMap.taskId,
-              googleEventId: existingMap.googleEventId,
-              calendarId: existingMap.calendarId,
-              etag: existingMap.etag || "",
-              lastTaskUpdatedAt: existingMap.lastTaskUpdatedAt || "",
-              lastGoogleUpdatedAt: existingMap.lastGoogleUpdatedAt || "",
+            await fsPatchFields(mappingDocPath(uid, existingMap.taskId), {
               deletedInGoogle: true,
             });
             deleted++;
@@ -664,18 +985,13 @@ export async function runTwoWayCalendarSync(
               scheduledTime: scheduledTime ?? linkedTask.scheduledTime ?? null,
               updatedAt: new Date(),
             });
-            await fsSetDoc(mappingDocPath(uid, linkedTask.id), {
-              taskId: existingMap.taskId,
-              googleEventId: existingMap.googleEventId,
-              calendarId: existingMap.calendarId,
+            await fsPatchFields(mappingDocPath(uid, linkedTask.id), {
               etag: ev.etag || existingMap.etag || "",
-              lastTaskUpdatedAt: existingMap.lastTaskUpdatedAt || "",
               lastGoogleUpdatedAt: googleUpdated || new Date().toISOString(),
             });
             pulled++;
           }
         } else if (dueDate) {
-          // Extra guard: if a task already references this Google event ID, do not duplicate
           if (taskByGoogleEventId.has(ev.id)) continue;
 
           const now = new Date();
@@ -688,14 +1004,16 @@ export async function runTwoWayCalendarSync(
             dueDate,
             scheduledTime,
             syncSource: "google",
+            googleAccountId: account.id,
             googleCalendarId: calendarId,
             googleEventId: ev.id,
             createdAt: now,
             updatedAt: now,
           });
-          const createdMap = {
+          const createdMap: CalendarMapping & { id: string } = {
             id: newTaskId,
             taskId: newTaskId,
+            accountId: account.id,
             googleEventId: ev.id,
             calendarId,
             etag: ev.etag || "",
@@ -704,6 +1022,7 @@ export async function runTwoWayCalendarSync(
           };
           await fsSetDoc(mappingDocPath(uid, newTaskId), {
             taskId: createdMap.taskId,
+            accountId: createdMap.accountId,
             googleEventId: createdMap.googleEventId,
             calendarId: createdMap.calendarId,
             etag: createdMap.etag,
@@ -727,8 +1046,7 @@ export async function runTwoWayCalendarSync(
     status: "ok",
   };
 
-  await fsSetDoc(integrationDocPath(uid), {
-    ...integration,
+  await fsPatchFields(integrationDocPath(uid, account.id), {
     syncToken: nextSyncToken,
     lastSyncAt: logEntry.at,
     lastError: null,
@@ -739,12 +1057,73 @@ export async function runTwoWayCalendarSync(
   return logEntry;
 }
 
+export async function runTwoWayCalendarSync(
+  uid: string,
+  timezone = "UTC",
+  accountId?: string
+): Promise<SyncLogEntry> {
+  const allAccounts = await listStoredIntegrations(uid);
+  if (allAccounts.length === 0) {
+    throw new Error("No Google Calendar accounts connected.");
+  }
+
+  const mainAccount =
+    allAccounts.find((a) => a.isMain) || allAccounts[0] || null;
+
+  const targets = accountId
+    ? allAccounts.filter((a) => a.id === accountId)
+    : allAccounts;
+
+  if (targets.length === 0) {
+    throw new Error("Selected Google Calendar account not found.");
+  }
+
+  let totalPushed = 0;
+  let totalPulled = 0;
+  let totalDeleted = 0;
+  let totalConflicts = 0;
+
+  for (const acc of targets) {
+    const res = await syncSingleAccount({
+      uid,
+      account: acc,
+      allAccounts,
+      mainAccount,
+      timezone,
+    });
+    totalPushed += res.pushed;
+    totalPulled += res.pulled;
+    totalDeleted += res.deleted;
+    totalConflicts += res.conflicts;
+  }
+
+  return {
+    id: `sync_${Date.now()}`,
+    at: new Date().toISOString(),
+    pushed: totalPushed,
+    pulled: totalPulled,
+    deleted: totalDeleted,
+    conflicts: totalConflicts,
+    status: "ok",
+  };
+}
+
 export async function resolveCalendarConflict(
   uid: string,
   conflictId: string,
-  resolution: "mono" | "google"
+  resolution: "mono" | "google",
+  accountId?: string
 ): Promise<void> {
-  const { accessToken, integration } = await getValidAccessToken(uid);
+  const all = await listStoredIntegrations(uid);
+  const target = accountId
+    ? all.find((a) => a.id === accountId)
+    : all.find((a) => (a.conflicts || []).some((c) => c.id === conflictId));
+  if (!target) return;
+
+  const { accessToken, integration } = await getValidAccessToken(
+    uid,
+    target.id
+  );
   const conflict = (integration.conflicts || []).find(
     (c) => c.id === conflictId
   );
@@ -777,9 +1156,7 @@ export async function resolveCalendarConflict(
     }
   }
 
-  await fsSetDoc(integrationDocPath(uid), {
-    ...integration,
+  await fsPatchFields(integrationDocPath(uid, target.id), {
     conflicts: (integration.conflicts || []).filter((c) => c.id !== conflictId),
   });
 }
-

@@ -36,13 +36,19 @@ export function decryptJson<T>(token: string, secret: string): T {
 
 export interface SignedStatePayload {
   uid: string;
+  spaceId?: string | null;
   nonce: string;
   iat: number;
 }
 
-export function signOAuthState(uid: string, secret: string): string {
+export function signOAuthState(
+  uid: string,
+  secret: string,
+  spaceId?: string | null
+): string {
   const payload: SignedStatePayload = {
     uid,
+    spaceId: spaceId || null,
     nonce: crypto.randomBytes(16).toString("hex"),
     iat: Date.now(),
   };
