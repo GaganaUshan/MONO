@@ -1010,11 +1010,17 @@ async function syncSingleAccount(params: {
   let nextSyncToken = integration.syncToken || null;
 
   if (integration.syncTwoWay !== false) {
-    const fetchEvents = async (syncTok: string | null) => {
+    const fetchEventsPage = async (
+      syncTok: string | null,
+      pageToken?: string | null
+    ) => {
       // Do NOT set singleEvents=true so recurring meetings arrive as 1 master event with RRULE
       const params = new URLSearchParams({
-        maxResults: "100",
+        maxResults: "250",
       });
+      if (pageToken) {
+        params.set("pageToken", pageToken);
+      }
       if (syncTok) {
         params.set("syncToken", syncTok);
       } else {
@@ -1031,37 +1037,67 @@ async function syncSingleAccount(params: {
       );
     };
 
-    let eventsRes = await fetchEvents(nextSyncToken);
-    if (eventsRes.status === 410) {
+    const fetchAllEvents = async (
+      syncTok: string | null
+    ): Promise<{
+      ok: boolean;
+      status: number;
+      items: GoogleEvent[];
+      nextSyncToken: string | null;
+    }> => {
+      const items: GoogleEvent[] = [];
+      let pageTok: string | null = null;
+      let latestSyncToken: string | null = null;
+      for (let page = 0; page < 5; page++) {
+        const res = await fetchEventsPage(syncTok, pageTok);
+        if (!res.ok) {
+          return { ok: false, status: res.status, items, nextSyncToken: null };
+        }
+        const payload = (await res.json()) as {
+          items?: GoogleEvent[];
+          nextPageToken?: string;
+          nextSyncToken?: string;
+        };
+        if (payload.items?.length) items.push(...payload.items);
+        if (payload.nextSyncToken) latestSyncToken = payload.nextSyncToken;
+        if (!payload.nextPageToken) break;
+        pageTok = payload.nextPageToken;
+      }
+      return { ok: true, status: 200, items, nextSyncToken: latestSyncToken };
+    };
+
+    let eventsResult = await fetchAllEvents(nextSyncToken);
+    if (eventsResult.status === 410) {
       nextSyncToken = null;
-      eventsRes = await fetchEvents(null);
+      eventsResult = await fetchAllEvents(null);
     }
 
-    if (eventsRes.ok) {
-      const payload = (await eventsRes.json()) as {
-        items?: GoogleEvent[];
-        nextSyncToken?: string;
-      };
-      if (payload.nextSyncToken) nextSyncToken = payload.nextSyncToken;
+    if (eventsResult.ok) {
+      if (eventsResult.nextSyncToken) {
+        nextSyncToken = eventsResult.nextSyncToken;
+      }
 
-      const itemsToProcess: GoogleEvent[] = [...(payload.items || [])];
+      const itemsToProcess: GoogleEvent[] = [...eventsResult.items];
       // If incremental syncToken returned no delta, also do a lightweight refresh of active events
       // so any previously skipped time/Meet/UNTIL updates reconcile immediately.
       if (integration.syncToken && itemsToProcess.length === 0) {
-        const fullRes = await fetchEvents(null);
-        if (fullRes.ok) {
-          const fullPayload = (await fullRes.json()) as {
-            items?: GoogleEvent[];
-            nextSyncToken?: string;
-          };
-          if (fullPayload.items?.length) {
-            itemsToProcess.push(...fullPayload.items);
+        const fullResult = await fetchAllEvents(null);
+        if (fullResult.ok) {
+          if (fullResult.items.length) {
+            itemsToProcess.push(...fullResult.items);
           }
-          if (fullPayload.nextSyncToken) {
-            nextSyncToken = fullPayload.nextSyncToken;
+          if (fullResult.nextSyncToken) {
+            nextSyncToken = fullResult.nextSyncToken;
           }
         }
       }
+
+      // Process master events before recurring exception instances so overrides always find their master
+      itemsToProcess.sort((a, b) => {
+        const aEx = a.recurringEventId ? 1 : 0;
+        const bEx = b.recurringEventId ? 1 : 0;
+        return aEx - bEx;
+      });
 
       for (const ev of itemsToProcess) {
         if (justPushedEventIds.has(ev.id)) continue;

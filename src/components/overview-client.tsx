@@ -362,6 +362,18 @@ export function OverviewClient() {
             deadline: typeof data.deadline === "string" ? data.deadline : null,
             subtasks: Array.isArray(data.subtasks) ? (data.subtasks as Subtask[]) : [],
             recurrence: (data.recurrence as RecurrenceRule) || "none",
+            recurrenceDays: Array.isArray(data.recurrenceDays)
+              ? (data.recurrenceDays as number[])
+              : null,
+            recurrenceUntil:
+              typeof data.recurrenceUntil === "string"
+                ? data.recurrenceUntil
+                : null,
+            recurrenceOverrides:
+              data.recurrenceOverrides &&
+              typeof data.recurrenceOverrides === "object"
+                ? (data.recurrenceOverrides as Task["recurrenceOverrides"])
+                : null,
             starred: Boolean(data.starred),
             reminderMinutes:
               typeof data.reminderMinutes === "number"
@@ -379,6 +391,8 @@ export function OverviewClient() {
                 : null,
             googleEventId:
               typeof data.googleEventId === "string" ? data.googleEventId : null,
+            meetingUrl:
+              typeof data.meetingUrl === "string" ? data.meetingUrl : null,
             createdAt: data.createdAt,
             updatedAt: data.updatedAt,
             completedAt: data.completedAt,
