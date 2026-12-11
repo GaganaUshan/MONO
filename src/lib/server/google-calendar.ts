@@ -73,6 +73,7 @@ interface GoogleEvent {
   updated?: string;
   recurrence?: string[];
   recurringEventId?: string;
+  originalStartTime?: { date?: string; dateTime?: string };
   start?: { date?: string; dateTime?: string };
   end?: { date?: string; dateTime?: string };
   extendedProperties?: {
@@ -1068,8 +1069,52 @@ async function syncSingleAccount(params: {
         // Loop guard: skip events mirrored by MONO from another Space onto Main Calendar
         if (ev.extendedProperties?.private?.monoMirror === "true") continue;
 
-        // Skip individual exception/expanded instances of recurring series so we never crowd MONO with copies
-        if (ev.recurringEventId) continue;
+        // Handle single-occurrence exceptions ("This event" reschedules/cancellations)
+        // by storing an override on the 1 master task instead of creating extra tasks
+        if (ev.recurringEventId) {
+          const masterMap = mappingByEvent.get(ev.recurringEventId);
+          const masterTask =
+            (masterMap ? taskById.get(masterMap.taskId) : undefined) ||
+            taskByGoogleEventId.get(ev.recurringEventId);
+
+          if (masterTask) {
+            const origDate =
+              ev.originalStartTime?.date ||
+              extractEventDate(
+                { id: ev.id, start: ev.originalStartTime },
+                timezone
+              ).dueDate;
+            const { dueDate: newDate, scheduledTime: newTime } =
+              extractEventDate(ev, timezone);
+            const keyDate = origDate || newDate;
+            if (keyDate) {
+              const existingOverrides = {
+                ...(masterTask.recurrenceOverrides || {}),
+              };
+              if (ev.status === "cancelled") {
+                existingOverrides[keyDate] = { cancelled: true };
+              } else {
+                existingOverrides[keyDate] = {
+                  time: newTime,
+                  cancelled: false,
+                  title: ev.summary
+                    ? ev.summary.replace(/^\[Done\]\s*/i, "").slice(0, 280)
+                    : undefined,
+                };
+              }
+              await fsPatchFields(`users/${uid}/tasks/${masterTask.id}`, {
+                recurrenceOverrides: existingOverrides,
+                ...(masterTask.dueDate === keyDate && newTime
+                  ? { scheduledTime: newTime }
+                  : {}),
+                updatedAt: new Date(),
+              });
+              masterTask.recurrenceOverrides = existingOverrides;
+              pulled++;
+            }
+          }
+          continue;
+        }
 
         const existingMap = mappingByEvent.get(ev.id);
         const { recurrence, recurrenceDays, recurrenceUntil } =
@@ -1100,7 +1145,15 @@ async function syncSingleAccount(params: {
 
         const linkedTask =
           (existingMap ? taskById.get(existingMap.taskId) : undefined) ||
-          taskByGoogleEventId.get(ev.id);
+          taskByGoogleEventId.get(ev.id) ||
+          tasks.find(
+            (t) =>
+              !t.archived &&
+              !t.googleEventId &&
+              t.spaceId === defaultSpaceId &&
+              t.dueDate === dueDate &&
+              t.title.trim().toLowerCase() === cleanTitle.trim().toLowerCase()
+          );
 
         if (linkedTask) {
           const googleUpdated = ev.updated || "";
@@ -1143,6 +1196,8 @@ async function syncSingleAccount(params: {
 
           const fieldsDiffer =
             cleanTitle !== linkedTask.title ||
+            linkedTask.syncSource !== "google" ||
+            linkedTask.googleEventId !== ev.id ||
             (dueDate !== null && dueDate !== (linkedTask.dueDate ?? null)) ||
             scheduledTime !== (linkedTask.scheduledTime ?? null) ||
             recurrence !== (linkedTask.recurrence || "none") ||
@@ -1160,6 +1215,10 @@ async function syncSingleAccount(params: {
               recurrenceDays,
               recurrenceUntil,
               meetingUrl: meetingUrl ?? linkedTask.meetingUrl ?? null,
+              syncSource: "google",
+              googleAccountId: account.id,
+              googleCalendarId: calendarId,
+              googleEventId: ev.id,
               updatedAt: new Date(),
             });
             await fsSetDoc(mappingDocPath(uid, linkedTask.id), {

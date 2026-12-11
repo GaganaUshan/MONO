@@ -590,7 +590,12 @@ export function OverviewClient() {
         completedAt: completing ? serverTimestamp() : null,
       });
 
-      if (completing && task.recurrence && task.recurrence !== "none") {
+      if (
+        completing &&
+        task.recurrence &&
+        task.recurrence !== "none" &&
+        task.syncSource !== "google"
+      ) {
         const nextDue = nextRecurrenceDateKey(task.dueDate, task.recurrence);
         await createTask({
           title: task.title,

@@ -186,7 +186,22 @@ export function CalendarView({
 
     for (const t of visibleTasks) {
       if (!t.dueDate) continue;
-      addEntry(t.dueDate, t);
+      const baseOverride = t.recurrenceOverrides?.[t.dueDate];
+      if (!baseOverride?.cancelled) {
+        addEntry(
+          t.dueDate,
+          baseOverride
+            ? {
+                ...t,
+                scheduledTime:
+                  baseOverride.time !== undefined
+                    ? baseOverride.time
+                    : t.scheduledTime,
+                title: baseOverride.title || t.title,
+              }
+            : t
+        );
+      }
 
       if (!t.recurrence || t.recurrence === "none" || t.status === "completed") {
         continue;
@@ -205,20 +220,35 @@ export function CalendarView({
         );
         if (diffDays <= 0) continue;
 
+        let matches = false;
         if (t.recurrence === "daily") {
-          addEntry(dk, t);
+          matches = true;
         } else if (t.recurrence === "weekly") {
           if (Array.isArray(t.recurrenceDays) && t.recurrenceDays.length > 0) {
-            if (t.recurrenceDays.includes(cellDt.getDay())) {
-              addEntry(dk, t);
-            }
+            matches = t.recurrenceDays.includes(cellDt.getDay());
           } else if (diffDays % 7 === 0) {
-            addEntry(dk, t);
+            matches = true;
           }
         } else if (t.recurrence === "monthly" && cd === sd) {
-          addEntry(dk, t);
+          matches = true;
         } else if (t.recurrence === "yearly" && cm === sm && cd === sd) {
-          addEntry(dk, t);
+          matches = true;
+        }
+
+        if (matches) {
+          const ov = t.recurrenceOverrides?.[dk];
+          if (ov?.cancelled) continue;
+          addEntry(
+            dk,
+            ov
+              ? {
+                  ...t,
+                  scheduledTime:
+                    ov.time !== undefined ? ov.time : t.scheduledTime,
+                  title: ov.title || t.title,
+                }
+              : t
+          );
         }
       }
     }

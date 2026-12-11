@@ -67,6 +67,10 @@ export interface Task {
   recurrence?: RecurrenceRule;
   recurrenceDays?: number[] | null; // 0=Sun..6=Sat for weekly BYDAY rules
   recurrenceUntil?: string | null; // YYYY-MM-DD end date for recurring series (RRULE UNTIL)
+  recurrenceOverrides?: Record<
+    string,
+    { time?: string | null; cancelled?: boolean; title?: string }
+  > | null;
   starred?: boolean;
   reminderMinutes?: number | null; // e.g., 10, 30, 60, 1440
   archived?: boolean;
