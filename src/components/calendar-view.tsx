@@ -10,6 +10,7 @@ import {
   Link2,
   Plus,
   Repeat,
+  Video,
 } from "lucide-react";
 import {
   addDaysKey,
@@ -205,8 +206,14 @@ export function CalendarView({
 
         if (t.recurrence === "daily") {
           addEntry(dk, t);
-        } else if (t.recurrence === "weekly" && diffDays % 7 === 0) {
-          addEntry(dk, t);
+        } else if (t.recurrence === "weekly") {
+          if (Array.isArray(t.recurrenceDays) && t.recurrenceDays.length > 0) {
+            if (t.recurrenceDays.includes(cellDt.getDay())) {
+              addEntry(dk, t);
+            }
+          } else if (diffDays % 7 === 0) {
+            addEntry(dk, t);
+          }
         } else if (t.recurrence === "monthly" && cd === sd) {
           addEntry(dk, t);
         } else if (t.recurrence === "yearly" && cm === sm && cd === sd) {
@@ -605,6 +612,30 @@ export function CalendarView({
                             {t.recurrence && t.recurrence !== "none" && (
                               <Repeat size={10} style={{ flexShrink: 0 }} />
                             )}
+                            {t.meetingUrl && (
+                              <a
+                                href={t.meetingUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                title="Join meeting"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 3,
+                                  marginLeft: "auto",
+                                  padding: "1px 5px",
+                                  borderRadius: 4,
+                                  background: "rgba(0, 0, 0, 0.16)",
+                                  color: "inherit",
+                                  fontWeight: 700,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Video size={10} />
+                                {totalCols === 1 && <span>Meet</span>}
+                              </a>
+                            )}
                           </div>
                         </div>
                       );
@@ -876,6 +907,19 @@ export function CalendarView({
                           {t.syncSource === "google" ? " · Google" : ""}
                         </span>
                       </button>
+                      {t.meetingUrl && (
+                        <a
+                          href={t.meetingUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-secondary"
+                          style={{ padding: "4px 7px", fontSize: 11, flexShrink: 0 }}
+                          title="Join Google Meet"
+                        >
+                          <Video size={12} />
+                          Meet
+                        </a>
+                      )}
                     </div>
                   );
                 })

@@ -65,6 +65,7 @@ export interface Task {
   deadline?: string | null; // Hard deadline (YYYY-MM-DD)
   subtasks?: Subtask[];
   recurrence?: RecurrenceRule;
+  recurrenceDays?: number[] | null; // 0=Sun..6=Sat for weekly BYDAY rules
   starred?: boolean;
   reminderMinutes?: number | null; // e.g., 10, 30, 60, 1440
   archived?: boolean;
@@ -72,6 +73,7 @@ export interface Task {
   googleAccountId?: string | null;
   googleCalendarId?: string | null;
   googleEventId?: string | null;
+  meetingUrl?: string | null; // Google Meet / video conference link
   createdAt?: unknown;
   updatedAt?: unknown;
   completedAt?: unknown;

@@ -44,6 +44,7 @@ interface StoredGoogleIntegration extends Record<string, unknown> {
 interface CalendarMapping extends Record<string, unknown> {
   taskId: string;
   accountId?: string;
+  syncSource?: "mono" | "google";
   googleEventId: string;
   calendarId: string;
   mirrorAccountId?: string | null;
@@ -61,6 +62,13 @@ interface GoogleEvent {
   status?: string;
   summary?: string;
   description?: string;
+  hangoutLink?: string;
+  conferenceData?: {
+    entryPoints?: Array<{
+      entryPointType?: string;
+      uri?: string;
+    }>;
+  };
   etag?: string;
   updated?: string;
   recurrence?: string[];
@@ -72,14 +80,50 @@ interface GoogleEvent {
   };
 }
 
-function parseGoogleRecurrence(rules?: string[]): RecurrenceRule {
-  if (!Array.isArray(rules) || rules.length === 0) return "none";
+const BYDAY_MAP: Record<string, number> = {
+  SU: 0,
+  MO: 1,
+  TU: 2,
+  WE: 3,
+  TH: 4,
+  FR: 5,
+  SA: 6,
+};
+
+function parseGoogleRecurrence(rules?: string[]): {
+  recurrence: RecurrenceRule;
+  recurrenceDays: number[] | null;
+} {
+  if (!Array.isArray(rules) || rules.length === 0) {
+    return { recurrence: "none", recurrenceDays: null };
+  }
   const joined = rules.join(" ").toUpperCase();
-  if (joined.includes("FREQ=DAILY")) return "daily";
-  if (joined.includes("FREQ=WEEKLY")) return "weekly";
-  if (joined.includes("FREQ=MONTHLY")) return "monthly";
-  if (joined.includes("FREQ=YEARLY")) return "yearly";
-  return "none";
+  let recurrence: RecurrenceRule = "none";
+  if (joined.includes("FREQ=DAILY")) recurrence = "daily";
+  else if (joined.includes("FREQ=WEEKLY")) recurrence = "weekly";
+  else if (joined.includes("FREQ=MONTHLY")) recurrence = "monthly";
+  else if (joined.includes("FREQ=YEARLY")) recurrence = "yearly";
+
+  let recurrenceDays: number[] | null = null;
+  const byDayMatch = joined.match(/BYDAY=([A-Z0-9,-]+)/);
+  if (byDayMatch && byDayMatch[1]) {
+    const parsed = byDayMatch[1]
+      .split(",")
+      .map((code) => BYDAY_MAP[code.replace(/[^A-Z]/g, "")])
+      .filter((n): n is number => typeof n === "number");
+    if (parsed.length > 0) {
+      recurrenceDays = Array.from(new Set(parsed)).sort((a, b) => a - b);
+    }
+  }
+  return { recurrence, recurrenceDays };
+}
+
+function extractMeetingUrl(event: GoogleEvent): string | null {
+  if (event.hangoutLink) return event.hangoutLink;
+  const entry = event.conferenceData?.entryPoints?.find(
+    (e) => e.entryPointType === "video" && Boolean(e.uri)
+  );
+  return entry?.uri || null;
 }
 
 const GOOGLE_SCOPES = [
@@ -725,24 +769,15 @@ async function syncSingleAccount(params: {
     }
 
     if (!taskById.has(mapping.id)) {
-      await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
-          mapping.calendarId || calendarId
-        )}/events/${encodeURIComponent(mapping.googleEventId)}?sendUpdates=none`,
-        {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${accessToken}` },
-        }
-      ).catch(() => null);
-
-      if (mapping.mirrorEventId && mainAccessToken && mapping.mirrorCalendarId) {
+      // Only delete on Google Calendar if MONO created the event; never delete/cancel external work meetings
+      if (mapping.syncSource !== "google") {
         await fetch(
           `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
-            mapping.mirrorCalendarId
-          )}/events/${encodeURIComponent(mapping.mirrorEventId)}?sendUpdates=none`,
+            mapping.calendarId || calendarId
+          )}/events/${encodeURIComponent(mapping.googleEventId)}?sendUpdates=none`,
           {
             method: "DELETE",
-            headers: { Authorization: `Bearer ${mainAccessToken}` },
+            headers: { Authorization: `Bearer ${accessToken}` },
           }
         ).catch(() => null);
       }
@@ -788,8 +823,9 @@ async function syncSingleAccount(params: {
     return { mirrorEventId: ev.id, mirrorCalendarId: mainCalendarId };
   };
 
-  // 1. MONO -> Google: push scheduled non-archived tasks belonging to this account
+  // 1. MONO -> Google: push ONLY MONO-created tasks (never modify Google-originated meetings, Meet links, or attendees)
   for (const task of eligibleTasks) {
+    if (task.syncSource === "google") continue;
     const mapping = mappingByTask.get(task.id);
 
     if (!mapping) {
@@ -830,6 +866,7 @@ async function syncSingleAccount(params: {
         await fsSetDoc(mappingDocPath(uid, task.id), {
           taskId: newMapping.taskId,
           accountId: newMapping.accountId,
+          syncSource: "mono",
           googleEventId: newMapping.googleEventId,
           calendarId: newMapping.calendarId,
           mirrorAccountId: newMapping.mirrorAccountId,
@@ -977,7 +1014,8 @@ async function syncSingleAccount(params: {
         if (ev.recurringEventId) continue;
 
         const existingMap = mappingByEvent.get(ev.id);
-        const recurrence = parseGoogleRecurrence(ev.recurrence);
+        const { recurrence, recurrenceDays } = parseGoogleRecurrence(ev.recurrence);
+        const meetingUrl = extractMeetingUrl(ev);
 
         if (ev.status === "cancelled") {
           const targetTaskId =
@@ -1036,16 +1074,24 @@ async function syncSingleAccount(params: {
             continue;
           }
 
-          if (googleChanged || !existingMap.lastGoogleUpdatedAt) {
+          if (
+            googleChanged ||
+            !existingMap.lastGoogleUpdatedAt ||
+            (meetingUrl && !linkedTask.meetingUrl) ||
+            (recurrenceDays && !linkedTask.recurrenceDays)
+          ) {
             await fsPatchFields(`users/${uid}/tasks/${linkedTask.id}`, {
               title: cleanTitle,
               notes: ev.description ?? linkedTask.notes ?? "",
               dueDate: dueDate ?? linkedTask.dueDate ?? null,
               scheduledTime: scheduledTime ?? linkedTask.scheduledTime ?? null,
               recurrence,
+              recurrenceDays,
+              meetingUrl: meetingUrl ?? linkedTask.meetingUrl ?? null,
               updatedAt: new Date(),
             });
             await fsPatchFields(mappingDocPath(uid, linkedTask.id), {
+              syncSource: existingMap.syncSource || linkedTask.syncSource || "google",
               etag: ev.etag || existingMap.etag || "",
               lastGoogleUpdatedAt: googleUpdated || new Date().toISOString(),
             });
@@ -1064,6 +1110,8 @@ async function syncSingleAccount(params: {
             dueDate,
             scheduledTime,
             recurrence,
+            recurrenceDays,
+            meetingUrl,
             syncSource: "google",
             googleAccountId: account.id,
             googleCalendarId: calendarId,
@@ -1075,6 +1123,7 @@ async function syncSingleAccount(params: {
             id: newTaskId,
             taskId: newTaskId,
             accountId: account.id,
+            syncSource: "google",
             googleEventId: ev.id,
             calendarId,
             etag: ev.etag || "",
@@ -1084,6 +1133,7 @@ async function syncSingleAccount(params: {
           await fsSetDoc(mappingDocPath(uid, newTaskId), {
             taskId: createdMap.taskId,
             accountId: createdMap.accountId,
+            syncSource: "google",
             googleEventId: createdMap.googleEventId,
             calendarId: createdMap.calendarId,
             etag: createdMap.etag,

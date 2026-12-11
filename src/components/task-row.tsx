@@ -10,6 +10,7 @@ import {
   Repeat,
   Star,
   Trash2,
+  Video,
 } from "lucide-react";
 import { formatShortDate, isTaskOverdue } from "@/lib/date-utils";
 import { PRIORITY_LABELS, Space, STATUS_LABELS, Task } from "@/types/mono";
@@ -129,6 +130,25 @@ export function TaskRow({
               <Clock size={11} />
               {task.reminderMinutes}m
             </span>
+          )}
+
+          {task.meetingUrl && (
+            <a
+              href={task.meetingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pill"
+              style={{
+                borderColor: "var(--accent-border)",
+                background: "var(--accent-dim)",
+                color: "var(--accent-text)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+              title="Join Google Meet"
+            >
+              <Video size={11} />
+              Join Meet
+            </a>
           )}
         </div>
       </div>

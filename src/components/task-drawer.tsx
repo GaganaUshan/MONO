@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Check, Copy, Plus, Trash2, X } from "lucide-react";
+import { Check, Copy, ExternalLink, Plus, Trash2, Video, X } from "lucide-react";
 import { addDaysKey, todayKey } from "@/lib/date-utils";
 import {
   PRIORITY_LABELS,
@@ -208,6 +208,20 @@ export function TaskDrawer({
             </button>
           </div>
         </div>
+
+        {task.meetingUrl && (
+          <a
+            href={task.meetingUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-primary-sm"
+            style={{ width: "100%", justifyContent: "center" }}
+          >
+            <Video size={14} />
+            Join Google Meet
+            <ExternalLink size={13} />
+          </a>
+        )}
 
         <div className="field" style={{ margin: 0 }}>
           <label htmlFor="edit-title">Title</label>
