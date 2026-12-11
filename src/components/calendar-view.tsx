@@ -39,7 +39,11 @@ interface CalendarViewProps {
     dueDate: string;
     scheduledTime?: string | null;
   }) => Promise<void>;
-  onScheduleTask: (taskId: string, dueDate: string) => Promise<void>;
+  onScheduleTask: (
+    taskId: string,
+    dueDate: string,
+    scheduledTime?: string | null
+  ) => Promise<void>;
   onToggleTask: (task: Task) => void;
   onEditTask: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
@@ -115,6 +119,11 @@ export function CalendarView({
   const [quickPriority, setQuickPriority] = useState<TaskPriority>("medium");
   const [busy, setBusy] = useState(false);
   const [hiddenSpaceIds, setHiddenSpaceIds] = useState<Record<string, boolean>>({});
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    dateKey: string;
+    slot: number | "allday" | "month";
+  } | null>(null);
   const [nowMinutes, setNowMinutes] = useState(() => {
     const d = new Date();
     return d.getHours() * 60 + d.getMinutes();
@@ -386,6 +395,47 @@ export function CalendarView({
 
   const activeTimeGridDates = mode === "day" ? [selectedDate] : weekDates;
 
+  const handleDragStartTask = (
+    e: React.DragEvent,
+    task: Task
+  ) => {
+    if (task.syncSource === "google") {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.setData("text/plain", task.id);
+    e.dataTransfer.effectAllowed = "move";
+    setDraggingTaskId(task.id);
+  };
+
+  const handleDragEndTask = () => {
+    setDraggingTaskId(null);
+    setDropTarget(null);
+  };
+
+  const handleDropOnSlot = async (
+    e: React.DragEvent,
+    dateKey: string,
+    slot: number | "allday" | "month"
+  ) => {
+    e.preventDefault();
+    const taskId = e.dataTransfer.getData("text/plain") || draggingTaskId;
+    setDraggingTaskId(null);
+    setDropTarget(null);
+    if (!taskId) return;
+    if (slot === "allday") {
+      await onScheduleTask(taskId, dateKey, null);
+    } else if (slot === "month") {
+      await onScheduleTask(taskId, dateKey);
+    } else {
+      await onScheduleTask(
+        taskId,
+        dateKey,
+        `${String(slot).padStart(2, "0")}:00`
+      );
+    }
+  };
+
   const renderTimeGrid = (dates: string[]) => {
     const isSingleDay = dates.length === 1;
     const colTemplate = isSingleDay
@@ -442,15 +492,39 @@ export function CalendarView({
               return (
                 <div
                   key={dk}
-                  className={`timegrid-allday-cell ${
-                    dk === selectedDate ? "is-selected" : ""
-                  }`}
+                  className={[
+                    "timegrid-allday-cell",
+                    dk === selectedDate ? "is-selected" : "",
+                    dropTarget?.dateKey === dk && dropTarget?.slot === "allday"
+                      ? "is-drag-over"
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                   onClick={() => selectDateAndSyncMonth(dk)}
+                  onDragOver={(e) => {
+                    if (!draggingTaskId) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setDropTarget({ dateKey: dk, slot: "allday" });
+                  }}
+                  onDragLeave={() => {
+                    if (
+                      dropTarget?.dateKey === dk &&
+                      dropTarget?.slot === "allday"
+                    ) {
+                      setDropTarget(null);
+                    }
+                  }}
+                  onDrop={(e) => handleDropOnSlot(e, dk, "allday")}
                 >
                   {untimed.map((t) => (
                     <button
                       key={t.id}
                       type="button"
+                      draggable={t.syncSource !== "google"}
+                      onDragStart={(e) => handleDragStartTask(e, t)}
+                      onDragEnd={handleDragEndTask}
                       onClick={(e) => {
                         e.stopPropagation();
                         onEditTask(t);
@@ -459,10 +533,15 @@ export function CalendarView({
                         "timegrid-allday-pill",
                         t.status === "completed" ? "is-done" : "",
                         t.syncSource === "google" ? "is-google" : "",
+                        draggingTaskId === t.id ? "is-dragging" : "",
                       ]
                         .filter(Boolean)
                         .join(" ")}
-                      title={t.title}
+                      title={
+                        t.syncSource === "google"
+                          ? `${t.title} (synced from Google Calendar)`
+                          : `${t.title} — drag to reschedule`
+                      }
                     >
                       {t.recurrence && t.recurrence !== "none" && (
                         <Repeat size={10} style={{ flexShrink: 0 }} />
@@ -509,14 +588,33 @@ export function CalendarView({
                   }`}
                   style={{ height: HOURS.length * HOUR_HEIGHT }}
                 >
-                  {/* Clickable Hour Slots */}
+                  {/* Clickable & Droppable Hour Slots */}
                   {HOURS.map((h) => (
                     <button
                       key={h}
                       type="button"
-                      className="timegrid-slot"
+                      className={`timegrid-slot ${
+                        dropTarget?.dateKey === dk && dropTarget?.slot === h
+                          ? "is-drag-over"
+                          : ""
+                      }`}
                       style={{ height: HOUR_HEIGHT }}
                       onClick={() => handleSlotClick(dk, h)}
+                      onDragOver={(e) => {
+                        if (!draggingTaskId) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        setDropTarget({ dateKey: dk, slot: h });
+                      }}
+                      onDragLeave={() => {
+                        if (
+                          dropTarget?.dateKey === dk &&
+                          dropTarget?.slot === h
+                        ) {
+                          setDropTarget(null);
+                        }
+                      }}
+                      onDrop={(e) => handleDropOnSlot(e, dk, h)}
                       aria-label={`Schedule task on ${dk} at ${formatHourLabel(h)}`}
                     />
                   ))}
@@ -600,11 +698,15 @@ export function CalendarView({
                       return (
                         <div
                           key={t.id}
+                          draggable={t.syncSource !== "google"}
+                          onDragStart={(e) => handleDragStartTask(e, t)}
+                          onDragEnd={handleDragEndTask}
                           className={[
                             "timegrid-event",
                             t.syncSource === "google" ? "is-google" : "is-mono",
                             t.status === "completed" ? "is-done" : "",
                             t.priority === "critical" ? "is-critical" : "",
+                            draggingTaskId === t.id ? "is-dragging" : "",
                           ]
                             .filter(Boolean)
                             .join(" ")}
@@ -615,7 +717,11 @@ export function CalendarView({
                             minHeight: HOUR_HEIGHT - 6,
                           }}
                           onClick={() => onEditTask(t)}
-                          title={`${t.title} · ${formatTime12(t.scheduledTime || "")}${spaceName ? ` · ${spaceName}` : ""}`}
+                          title={
+                            t.syncSource === "google"
+                              ? `${t.title} · ${formatTime12(t.scheduledTime || "")} (Google Calendar)`
+                              : `${t.title} · ${formatTime12(t.scheduledTime || "")}${spaceName ? ` · ${spaceName}` : ""} — drag to reschedule`
+                          }
                         >
                           <div className="timegrid-event-top">
                             <button
@@ -1048,7 +1154,7 @@ export function CalendarView({
             </h2>
             <span className="muted" style={{ fontSize: 12 }}>
               {mode === "week" || mode === "day"
-                ? "Click any time slot to schedule"
+                ? "Click a slot to schedule · Drag MONO tasks to reschedule"
                 : `${selectedTasks.length} on ${formatShortDate(selectedDate) || selectedDate}`}
             </span>
           </div>

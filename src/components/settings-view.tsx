@@ -1,15 +1,23 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { type User } from "firebase/auth";
+import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
+  type User,
+} from "firebase/auth";
 import {
   AlertCircle,
   Bell,
   BellRing,
   Calendar,
   CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
   Link2,
+  Lock,
   Palette,
   Plus,
   RefreshCw,
@@ -83,6 +91,13 @@ export function SettingsView({
   const [displayName, setDisplayName] = useState(user.displayName || "");
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
+  const [currentPwd, setCurrentPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [showPwds, setShowPwds] = useState(false);
+  const [changingPwd, setChangingPwd] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState("");
+  const [pwdError, setPwdError] = useState("");
   const [hexInput, setHexInput] = useState(
     preferences.accentColor || DEFAULT_ACCENT
   );
@@ -203,6 +218,62 @@ export function SettingsView({
       setProfileMsg("Profile updated.");
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setPwdMsg("");
+    setPwdError("");
+    if (!user.email) {
+      setPwdError("No email address associated with this account.");
+      return;
+    }
+    if (newPwd.length < 8) {
+      setPwdError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError("New password and confirmation do not match.");
+      return;
+    }
+    if (newPwd === currentPwd) {
+      setPwdError("New password must be different from your current password.");
+      return;
+    }
+
+    setChangingPwd(true);
+    try {
+      const cred = EmailAuthProvider.credential(user.email, currentPwd);
+      await reauthenticateWithCredential(user, cred);
+      await updatePassword(user, newPwd);
+      setCurrentPwd("");
+      setNewPwd("");
+      setConfirmPwd("");
+      setPwdMsg("Password updated successfully.");
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: string }).code)
+          : "";
+      if (
+        code === "auth/wrong-password" ||
+        code === "auth/invalid-credential"
+      ) {
+        setPwdError("Current password is incorrect.");
+      } else if (code === "auth/weak-password") {
+        setPwdError("Please choose a stronger password.");
+      } else if (code === "auth/too-many-requests") {
+        setPwdError("Too many attempts. Please wait a few minutes and try again.");
+      } else if (code === "auth/requires-recent-login") {
+        setPwdError("Please sign out and sign back in, then try again.");
+      } else {
+        setPwdError(
+          err instanceof Error ? err.message : "Could not update password."
+        );
+      }
+    } finally {
+      setChangingPwd(false);
     }
   };
 
@@ -455,6 +526,112 @@ export function SettingsView({
               <div className="success-banner" style={{ marginTop: 4 }}>
                 <CheckCircle2 size={15} />
                 <span>{profileMsg}</span>
+              </div>
+            )}
+          </form>
+
+          {/* In-App Change Password */}
+          <form
+            onSubmit={handleChangePassword}
+            style={{
+              display: "grid",
+              gap: 10,
+              marginTop: 18,
+              paddingTop: 18,
+              borderTop: "1px solid var(--line)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <strong
+                style={{
+                  fontSize: 13.5,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <Lock size={14} />
+                Change password
+              </strong>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setShowPwds((v) => !v)}
+                aria-label={showPwds ? "Hide passwords" : "Show passwords"}
+                title={showPwds ? "Hide passwords" : "Show passwords"}
+              >
+                {showPwds ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
+            </div>
+
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="pwd-current">Current password</label>
+              <input
+                id="pwd-current"
+                type={showPwds ? "text" : "password"}
+                value={currentPwd}
+                onChange={(e) => setCurrentPwd(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </div>
+
+            <div className="drawer-grid-2">
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="pwd-new">New password</label>
+                <input
+                  id="pwd-new"
+                  type={showPwds ? "text" : "password"}
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  placeholder="Min 8 characters"
+                  required
+                />
+              </div>
+
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="pwd-confirm">Confirm new password</label>
+                <input
+                  id="pwd-confirm"
+                  type={showPwds ? "text" : "password"}
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="submit"
+                className="btn-primary-sm"
+                disabled={changingPwd || !currentPwd || !newPwd || !confirmPwd}
+              >
+                {changingPwd ? "Updating…" : "Update password"}
+              </button>
+            </div>
+
+            {pwdError && (
+              <div className="error-banner" style={{ marginTop: 2 }}>
+                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{pwdError}</span>
+              </div>
+            )}
+
+            {pwdMsg && (
+              <div className="success-banner" style={{ marginTop: 2 }}>
+                <CheckCircle2 size={15} />
+                <span>{pwdMsg}</span>
               </div>
             )}
           </form>

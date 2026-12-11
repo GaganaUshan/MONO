@@ -1,0 +1,24 @@
+name: MONO Per-Task Push Reminders
+
+on:
+  schedule:
+    # Check due task reminders every 5 minutes
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  dispatch-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger MONO reminder dispatcher
+        run: |
+          if [ -z "${{ secrets.CRON_SECRET }}" ]; then
+            echo "CRON_SECRET secret is not configured in GitHub repository secrets."
+            exit 1
+          fi
+          APP_URL="${{ vars.MONO_APP_URL || 'https://mono-life-management-theta.vercel.app' }}"
+          curl --fail --silent --show-error \
+            -X POST \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${APP_URL}/api/notifications/dispatch?mode=reminders"
+          echo ""

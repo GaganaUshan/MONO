@@ -794,14 +794,29 @@ export function OverviewClient() {
     }
   };
 
-  const handleScheduleTask = async (taskId: string, dueDate: string) => {
+  const handleScheduleTask = async (
+    taskId: string,
+    dueDate: string,
+    scheduledTime?: string | null
+  ) => {
     try {
-      await updateDoc(doc(db, "users", user.uid, "tasks", taskId), {
+      const payload: Record<string, unknown> = {
         dueDate,
         status: "scheduled",
         updatedAt: serverTimestamp(),
-      });
-      showToast("success", `Scheduled for ${dueDate}.`);
+      };
+      if (scheduledTime !== undefined) {
+        payload.scheduledTime = scheduledTime;
+      }
+      await updateDoc(doc(db, "users", user.uid, "tasks", taskId), payload);
+      showToast(
+        "success",
+        scheduledTime
+          ? `Rescheduled to ${dueDate} at ${scheduledTime}.`
+          : scheduledTime === null
+            ? `Moved to ${dueDate} (All day).`
+            : `Scheduled for ${dueDate}.`
+      );
     } catch (err) {
       showToast("error", formatFirebaseError(err));
     }

@@ -2931,6 +2931,24 @@ a:focus-visible {
   background: var(--accent-dim);
 }
 
+.timegrid-slot.is-drag-over,
+.timegrid-allday-cell.is-drag-over {
+  background: var(--accent-dim);
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -2px;
+}
+
+.timegrid-event.is-mono,
+.timegrid-allday-pill:not(.is-google) {
+  cursor: grab;
+}
+
+.timegrid-event.is-dragging,
+.timegrid-allday-pill.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
 .timegrid-now-line {
   position: absolute;
   left: 0;

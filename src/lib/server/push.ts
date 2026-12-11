@@ -191,21 +191,57 @@ export async function dispatchNotifications(
 
     if ((mode === "reminders" || mode === "all") && prefs.pushRemindersEnabled !== false) {
       for (const task of openTasks) {
-        if (
-          !task.dueDate ||
-          !task.scheduledTime ||
-          typeof task.reminderMinutes !== "number"
-        ) {
+        if (!task.dueDate || typeof task.reminderMinutes !== "number") {
           continue;
         }
-        if (task.dueDate !== today) continue;
 
-        const [hh, mm] = task.scheduledTime.split(":").map(Number);
+        // Check if task occurs today (directly or via recurrence rule)
+        let occursToday = task.dueDate === today;
+        if (
+          !occursToday &&
+          task.recurrence &&
+          task.recurrence !== "none" &&
+          task.dueDate < today &&
+          (!task.recurrenceUntil || today <= task.recurrenceUntil)
+        ) {
+          const [sy, sm, sd] = task.dueDate.split("-").map(Number);
+          const [ty, tm, td] = today.split("-").map(Number);
+          if (sy && sm && sd && ty && tm && td) {
+            const startDt = new Date(sy, sm - 1, sd);
+            const todayDt = new Date(ty, tm - 1, td);
+            const diffDays = Math.round(
+              (todayDt.getTime() - startDt.getTime()) / (24 * 60 * 60 * 1000)
+            );
+            if (diffDays > 0) {
+              if (task.recurrence === "daily") occursToday = true;
+              else if (task.recurrence === "weekly") {
+                occursToday =
+                  Array.isArray(task.recurrenceDays) &&
+                  task.recurrenceDays.length > 0
+                    ? task.recurrenceDays.includes(todayDt.getDay())
+                    : diffDays % 7 === 0;
+              } else if (task.recurrence === "monthly" && td === sd) {
+                occursToday = true;
+              } else if (task.recurrence === "yearly" && tm === sm && td === sd) {
+                occursToday = true;
+              }
+            }
+          }
+        }
+        if (!occursToday) continue;
+
+        const override = task.recurrenceOverrides?.[today];
+        if (override?.cancelled) continue;
+        const effectiveTime =
+          override?.time !== undefined ? override.time : task.scheduledTime;
+        if (!effectiveTime) continue;
+
+        const [hh, mm] = effectiveTime.split(":").map(Number);
         if (Number.isNaN(hh) || Number.isNaN(mm)) continue;
 
         const scheduledMin = hh * 60 + mm;
         const notifyAtMin = scheduledMin - task.reminderMinutes;
-        const scheduleKey = `${task.dueDate}@${task.scheduledTime}@${task.reminderMinutes}`;
+        const scheduleKey = `${today}@${effectiveTime}@${task.reminderMinutes}`;
 
         if (task.lastNotifiedFor === scheduleKey) continue;
 
@@ -217,12 +253,12 @@ export async function dispatchNotifications(
           const leadLabel =
             task.reminderMinutes === 0
               ? "Starting now"
-              : `In ${task.reminderMinutes} min (${task.scheduledTime})`;
+              : `In ${task.reminderMinutes} min (${effectiveTime})`;
           const res = await sendPushToUser(uid, {
-            title: `MONO Reminder: ${task.title}`,
+            title: `MONO Reminder: ${override?.title || task.title}`,
             body: leadLabel,
             url: "/overview?view=upcoming",
-            tag: `task-${task.id}`,
+            tag: `task-${task.id}-${today}`,
           });
           if (res.sent > 0) {
             await fsPatchFields(`users/${uid}/tasks/${task.id}`, {
