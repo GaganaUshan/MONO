@@ -28,6 +28,7 @@ import {
   Sun,
   Unlink,
   User as UserIcon,
+  X,
 } from "lucide-react";
 import {
   detectPushSupport,
@@ -91,6 +92,7 @@ export function SettingsView({
   const [displayName, setDisplayName] = useState(user.displayName || "");
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [currentPwd, setCurrentPwd] = useState("");
   const [newPwd, setNewPwd] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
@@ -515,10 +517,25 @@ export function SettingsView({
               <button
                 type="button"
                 className="btn-secondary"
+                onClick={() => {
+                  setPwdError("");
+                  setPwdMsg("");
+                  setCurrentPwd("");
+                  setNewPwd("");
+                  setConfirmPwd("");
+                  setPwdModalOpen(true);
+                }}
+              >
+                <Lock size={14} />
+                Change password
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
                 onClick={onPasswordReset}
               >
                 <KeyRound size={14} />
-                Send password reset email
+                Send reset email
               </button>
             </div>
 
@@ -529,60 +546,81 @@ export function SettingsView({
               </div>
             )}
           </form>
+        </div>
 
-          {/* In-App Change Password */}
-          <form
-            onSubmit={handleChangePassword}
-            style={{
-              display: "grid",
-              gap: 10,
-              marginTop: 18,
-              paddingTop: 18,
-              borderTop: "1px solid var(--line)",
+        {/* Change Password Modal Popup */}
+        {pwdModalOpen && (
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Change password"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !changingPwd) {
+                setPwdModalOpen(false);
+              }
             }}
           >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
+            <form
+              className="modal-card"
+              onSubmit={handleChangePassword}
+              style={{ display: "grid", gap: 14 }}
             >
-              <strong
+              <div
                 style={{
-                  fontSize: 13.5,
-                  display: "inline-flex",
+                  display: "flex",
                   alignItems: "center",
-                  gap: 6,
+                  justifyContent: "space-between",
+                  gap: 10,
                 }}
               >
-                <Lock size={14} />
-                Change password
-              </strong>
-              <button
-                type="button"
-                className="btn-icon"
-                onClick={() => setShowPwds((v) => !v)}
-                aria-label={showPwds ? "Hide passwords" : "Show passwords"}
-                title={showPwds ? "Hide passwords" : "Show passwords"}
-              >
-                {showPwds ? <EyeOff size={14} /> : <Eye size={14} />}
-              </button>
-            </div>
+                <h2
+                  style={{
+                    margin: 0,
+                    fontSize: 17,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                  }}
+                >
+                  <Lock size={16} />
+                  Change password
+                </h2>
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={() => setShowPwds((v) => !v)}
+                    aria-label={showPwds ? "Hide passwords" : "Show passwords"}
+                    title={showPwds ? "Hide passwords" : "Show passwords"}
+                  >
+                    {showPwds ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={() => setPwdModalOpen(false)}
+                    disabled={changingPwd}
+                    aria-label="Close"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
 
-            <div className="field" style={{ margin: 0 }}>
-              <label htmlFor="pwd-current">Current password</label>
-              <input
-                id="pwd-current"
-                type={showPwds ? "text" : "password"}
-                value={currentPwd}
-                onChange={(e) => setCurrentPwd(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
-            </div>
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="pwd-current">Current password</label>
+                <input
+                  id="pwd-current"
+                  type={showPwds ? "text" : "password"}
+                  value={currentPwd}
+                  onChange={(e) => setCurrentPwd(e.target.value)}
+                  autoComplete="current-password"
+                  autoFocus
+                  required
+                />
+              </div>
 
-            <div className="drawer-grid-2">
               <div className="field" style={{ margin: 0 }}>
                 <label htmlFor="pwd-new">New password</label>
                 <input
@@ -609,33 +647,50 @@ export function SettingsView({
                   required
                 />
               </div>
-            </div>
 
-            <div>
-              <button
-                type="submit"
-                className="btn-primary-sm"
-                disabled={changingPwd || !currentPwd || !newPwd || !confirmPwd}
+              {pwdError && (
+                <div className="error-banner" style={{ marginTop: 0 }}>
+                  <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>{pwdError}</span>
+                </div>
+              )}
+
+              {pwdMsg && (
+                <div className="success-banner" style={{ marginTop: 0 }}>
+                  <CheckCircle2 size={15} />
+                  <span>{pwdMsg}</span>
+                </div>
+              )}
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: 8,
+                  marginTop: 4,
+                }}
               >
-                {changingPwd ? "Updating…" : "Update password"}
-              </button>
-            </div>
-
-            {pwdError && (
-              <div className="error-banner" style={{ marginTop: 2 }}>
-                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>{pwdError}</span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setPwdModalOpen(false)}
+                  disabled={changingPwd}
+                >
+                  {pwdMsg ? "Close" : "Cancel"}
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary-sm"
+                  disabled={
+                    changingPwd || !currentPwd || !newPwd || !confirmPwd
+                  }
+                >
+                  {changingPwd ? "Updating…" : "Update password"}
+                </button>
               </div>
-            )}
-
-            {pwdMsg && (
-              <div className="success-banner" style={{ marginTop: 2 }}>
-                <CheckCircle2 size={15} />
-                <span>{pwdMsg}</span>
-              </div>
-            )}
-          </form>
-        </div>
+            </form>
+          </div>
+        )}
 
         {/* Appearance & Productivity */}
         <div className="panel">
