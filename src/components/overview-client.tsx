@@ -679,10 +679,33 @@ export function OverviewClient() {
   const handleDeleteTask = async (task: Task) => {
     try {
       await deleteDoc(doc(db, "users", user.uid, "tasks", task.id));
+      showToast("success", `Deleted "${task.title}".`);
       if (task.googleEventId && googleStatus?.connected) {
         setPendingDeleteSync((n) => n + 1);
+        // Immediately propagate deletion to Google Calendar in the background
+        user
+          .getIdToken()
+          .then((token) =>
+            fetch("/api/integrations/google/sync", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                timezone: preferences.timezone,
+                accountId: task.googleAccountId || undefined,
+              }),
+            })
+          )
+          .then((res) => {
+            if (res.ok) {
+              setPendingDeleteSync((n) => Math.max(0, n - 1));
+              refreshGoogleStatus(user).catch(() => null);
+            }
+          })
+          .catch(() => null);
       }
-      showToast("success", `Deleted "${task.title}".`);
     } catch (err) {
       showToast("error", formatFirebaseError(err));
     }

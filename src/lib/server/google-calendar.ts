@@ -710,9 +710,21 @@ async function syncSingleAccount(params: {
   let deleted = 0;
   const conflicts: SyncConflict[] = [...(integration.conflicts || [])];
 
-  // 0. Clean up Google events (and any Main Calendar mirror) for MONO tasks deleted locally
+  // 0. Clean up Google events for MONO tasks deleted locally, AND remove MONO tasks previously deleted in Google
   for (const mapping of accountMappings) {
-    if (!taskById.has(mapping.id) && !mapping.deletedInGoogle) {
+    if (mapping.deletedInGoogle) {
+      if (taskById.has(mapping.id)) {
+        await fsDeleteDoc(`users/${uid}/tasks/${mapping.id}`).catch(() => null);
+        taskById.delete(mapping.id);
+        deleted++;
+      }
+      await fsDeleteDoc(mappingDocPath(uid, mapping.id)).catch(() => null);
+      mappingByTask.delete(mapping.id);
+      mappingByEvent.delete(mapping.googleEventId);
+      continue;
+    }
+
+    if (!taskById.has(mapping.id)) {
       await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
           mapping.calendarId || calendarId
@@ -727,7 +739,7 @@ async function syncSingleAccount(params: {
         await fetch(
           `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
             mapping.mirrorCalendarId
-          )}/events/${encodeURIComponent(mapping.mirrorEventId)}`,
+          )}/events/${encodeURIComponent(mapping.mirrorEventId)}?sendUpdates=none`,
           {
             method: "DELETE",
             headers: { Authorization: `Bearer ${mainAccessToken}` },
@@ -968,11 +980,18 @@ async function syncSingleAccount(params: {
         const recurrence = parseGoogleRecurrence(ev.recurrence);
 
         if (ev.status === "cancelled") {
-          if (existingMap) {
-            await fsPatchFields(mappingDocPath(uid, existingMap.taskId), {
-              deletedInGoogle: true,
-            });
+          const targetTaskId =
+            existingMap?.taskId || taskByGoogleEventId.get(ev.id)?.id || null;
+          if (targetTaskId) {
+            await fsDeleteDoc(`users/${uid}/tasks/${targetTaskId}`).catch(() => null);
+            taskById.delete(targetTaskId);
+            taskByGoogleEventId.delete(ev.id);
             deleted++;
+          }
+          if (existingMap) {
+            await fsDeleteDoc(mappingDocPath(uid, existingMap.id)).catch(() => null);
+            mappingByTask.delete(existingMap.id);
+            mappingByEvent.delete(ev.id);
           }
           continue;
         }

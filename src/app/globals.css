@@ -1209,18 +1209,21 @@ a:focus-visible {
 
 .calendar-mini-task {
   font-size: 10.5px;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--text-soft);
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .calendar-mini-task.done {
+  background: var(--surface-2);
   text-decoration: line-through;
   color: var(--muted);
+  font-weight: 500;
 }
 
 .calendar-more {
