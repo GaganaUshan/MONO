@@ -3088,3 +3088,41 @@ a:focus-visible {
     max-height: 520px;
   }
 }
+
+/* ---------- Unified Tasks Filter & Search Bar ---------- */
+.tasks-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tasks-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.tasks-search-wrap svg {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.tasks-search-wrap input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 7px 30px 7px 32px;
+  font-size: 13px;
+}
+
+.tasks-search-wrap input:focus {
+  border-color: var(--accent);
+  outline: none;
+}

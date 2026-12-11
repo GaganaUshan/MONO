@@ -30,10 +30,8 @@ export type ThemeMode = "dark" | "light" | "system";
 export type NavView =
   | "overview"
   | "inbox"
+  | "tasks"
   | "calendar"
-  | "priorities"
-  | "upcoming"
-  | "overdue"
   | "spaces"
   | "insights"
   | "reports"

@@ -257,7 +257,7 @@ export async function dispatchNotifications(
           const res = await sendPushToUser(uid, {
             title: `MONO Reminder: ${override?.title || task.title}`,
             body: leadLabel,
-            url: "/overview?view=upcoming",
+            url: "/overview?view=tasks",
             tag: `task-${task.id}-${today}`,
           });
           if (res.sent > 0) {

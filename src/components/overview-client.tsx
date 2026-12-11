@@ -30,11 +30,10 @@ import {
   BarChart3,
   CalendarDays,
   CheckCircle2,
-  Clock,
-  Flame,
   FolderKanban,
   Inbox,
   LayoutDashboard,
+  ListTodo,
   LogOut,
   MailCheck,
   PanelLeftClose,
@@ -86,6 +85,7 @@ import { SettingsView } from "./settings-view";
 import { SpacesView } from "./spaces-view";
 import { TaskDrawer } from "./task-drawer";
 import { TaskRow } from "./task-row";
+import { TasksTab, TasksView } from "./tasks-view";
 
 interface ToastState {
   type: "success" | "error";
@@ -99,10 +99,8 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "inbox", label: "Inbox", icon: Inbox },
+  { id: "tasks", label: "Tasks", icon: ListTodo },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
-  { id: "priorities", label: "Priorities", icon: Flame },
-  { id: "upcoming", label: "Upcoming", icon: Clock },
-  { id: "overdue", label: "Overdue", icon: AlertTriangle },
   { id: "spaces", label: "Spaces", icon: FolderKanban },
   { id: "insights", label: "Insights", icon: BarChart3 },
   { id: "reports", label: "Reports", icon: Archive },
@@ -111,28 +109,10 @@ const NAV_ITEMS: Array<{
 
 const MOBILE_PRIMARY_NAV: NavView[] = [
   "overview",
-  "inbox",
+  "tasks",
   "calendar",
-  "insights",
+  "spaces",
   "settings",
-];
-
-const UPCOMING_LABELS: Record<UpcomingBucket, string> = {
-  overdue: "Overdue",
-  today: "Today",
-  tomorrow: "Tomorrow",
-  week: "Next 7 days",
-  later: "Later",
-  unscheduled: "Unscheduled",
-};
-
-const UPCOMING_ORDER: UpcomingBucket[] = [
-  "overdue",
-  "today",
-  "tomorrow",
-  "week",
-  "later",
-  "unscheduled",
 ];
 
 export function OverviewClient() {
@@ -146,12 +126,12 @@ export function OverviewClient() {
     useState<UserPreferences>(DEFAULT_PREFERENCES);
 
   const [activeView, setActiveView] = useState<NavView>("overview");
+  const [tasksTab, setTasksTab] = useState<TasksTab>("upcoming");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
   const [overviewFilter, setOverviewFilter] = useState<
     "open" | "in_progress" | "completed" | "all"
   >("open");
-  const [showCompletedInGrouped, setShowCompletedInGrouped] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
   // Quick Add state
@@ -965,8 +945,8 @@ export function OverviewClient() {
   const navCounts: Partial<Record<NavView, number>> = {
     overview: stats.openCount,
     inbox: stats.inboxCount,
+    tasks: stats.openCount,
     calendar: stats.dueTodayCount,
-    overdue: stats.overdueCount,
     spaces: spaces.length,
   };
 
@@ -979,21 +959,14 @@ export function OverviewClient() {
       title: "Inbox",
       subtitle: "Capture first, then prioritize or schedule when ready.",
     },
+    tasks: {
+      title: "Tasks",
+      subtitle:
+        "Filter by upcoming dates, priority, overdue, ongoing, or completed — with instant search.",
+    },
     calendar: {
       title: "Calendar",
       subtitle: "Month, week, day, and agenda views — including synced Google events.",
-    },
-    priorities: {
-      title: "Priorities",
-      subtitle: "Focus on what moves the needle from Critical down to Low.",
-    },
-    upcoming: {
-      title: "Upcoming",
-      subtitle: "Everything lined up across today, this week, and beyond.",
-    },
-    overdue: {
-      title: "Overdue",
-      subtitle: "Review past-due tasks and deadlines without losing momentum.",
     },
     spaces: {
       title: "Spaces",
@@ -1035,10 +1008,6 @@ export function OverviewClient() {
 
   const inboxTasks = filteredTasks.filter(
     (t) => t.status !== "completed" && !t.dueDate && t.status === "upcoming"
-  );
-
-  const groupedTasks = filteredTasks.filter((t) =>
-    showCompletedInGrouped ? true : t.status !== "completed"
   );
 
   const userInitial = (user.displayName || user.email || "M")[0].toUpperCase();
@@ -1554,7 +1523,10 @@ export function OverviewClient() {
                     type="button"
                     className="btn-secondary"
                     style={{ padding: "5px 10px", fontSize: 12 }}
-                    onClick={() => setActiveView("priorities")}
+                    onClick={() => {
+                      setTasksTab("priority");
+                      setActiveView("tasks");
+                    }}
                   >
                     View all
                   </button>
@@ -1744,208 +1716,18 @@ export function OverviewClient() {
           />
         )}
 
-        {/* VIEW: PRIORITIES */}
-        {activeView === "priorities" && (
-          <div style={{ marginTop: 18 }}>
-            <div className="filter-bar">
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={!showCompletedInGrouped ? "active" : ""}
-                  onClick={() => setShowCompletedInGrouped(false)}
-                >
-                  Open only
-                </button>
-                <button
-                  type="button"
-                  className={showCompletedInGrouped ? "active" : ""}
-                  onClick={() => setShowCompletedInGrouped(true)}
-                >
-                  Include completed
-                </button>
-              </div>
-            </div>
-
-            <div className="stack-col">
-              {TASK_PRIORITIES.map((priority) => {
-                const list = groupedTasks
-                  .filter((t) => t.priority === priority)
-                  .slice()
-                  .sort((a, b) => {
-                    const rank = (t: Task): [number, string, string] => {
-                      if (t.status === "completed") {
-                        return [3, t.dueDate || "", t.scheduledTime || "99:99"];
-                      }
-                      if (t.dueDate && t.dueDate >= today) {
-                        return [0, t.dueDate, t.scheduledTime || "99:99"];
-                      }
-                      if (t.dueDate && t.dueDate < today) {
-                        return [1, t.dueDate, t.scheduledTime || "99:99"];
-                      }
-                      return [2, "9999-99-99", "99:99"];
-                    };
-                    const ra = rank(a);
-                    const rb = rank(b);
-                    if (ra[0] !== rb[0]) return ra[0] - rb[0];
-                    if (ra[0] === 3) {
-                      return (b.dueDate || "").localeCompare(a.dueDate || "");
-                    }
-                    if (ra[1] !== rb[1]) return ra[1].localeCompare(rb[1]);
-                    return ra[2].localeCompare(rb[2]);
-                  });
-                return (
-                  <div className="panel" key={priority}>
-                    <div className="panel-header">
-                      <h2>
-                        <span className={`pill priority-${priority}`}>
-                          {PRIORITY_LABELS[priority]}
-                        </span>
-                        <span className="count-chip">{list.length}</span>
-                      </h2>
-                    </div>
-
-                    {list.length ? (
-                      <div className="task-list">
-                        {list.map((t) => (
-                          <TaskRow
-                            key={t.id}
-                            task={t}
-                            space={spaces.find((s) => s.id === t.spaceId)}
-                            onToggle={handleToggleTask}
-                            onEdit={setEditingTask}
-                            onDelete={handleDeleteTask}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="muted" style={{ fontSize: 13 }}>
-                        No {PRIORITY_LABELS[priority].toLowerCase()} priority tasks.
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* VIEW: UPCOMING */}
-        {activeView === "upcoming" && (
-          <div style={{ marginTop: 18 }}>
-            <div className="filter-bar">
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={!showCompletedInGrouped ? "active" : ""}
-                  onClick={() => setShowCompletedInGrouped(false)}
-                >
-                  Open only
-                </button>
-                <button
-                  type="button"
-                  className={showCompletedInGrouped ? "active" : ""}
-                  onClick={() => setShowCompletedInGrouped(true)}
-                >
-                  Include completed
-                </button>
-              </div>
-            </div>
-
-            <div className="stack-col">
-              {UPCOMING_ORDER.map((bucket) => {
-                const list = groupedTasks
-                  .filter((t) => getUpcomingBucket(t.dueDate) === bucket)
-                  .sort((a, b) =>
-                    (a.dueDate || "9999").localeCompare(b.dueDate || "9999")
-                  );
-                if (list.length === 0 && bucket === "overdue") return null;
-
-                return (
-                  <div className="panel" key={bucket}>
-                    <div className="panel-header">
-                      <h2>
-                        {UPCOMING_LABELS[bucket]}
-                        <span className="count-chip">{list.length}</span>
-                      </h2>
-                    </div>
-
-                    {list.length ? (
-                      <div className="task-list">
-                        {list.map((t) => (
-                          <TaskRow
-                            key={t.id}
-                            task={t}
-                            space={spaces.find((s) => s.id === t.spaceId)}
-                            onToggle={handleToggleTask}
-                            onEdit={setEditingTask}
-                            onDelete={handleDeleteTask}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="muted" style={{ fontSize: 13 }}>
-                        Nothing in {UPCOMING_LABELS[bucket].toLowerCase()}.
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* VIEW: OVERDUE */}
-        {activeView === "overdue" && (
-          <div style={{ marginTop: 22 }}>
-            <div className="panel">
-              <div className="panel-header">
-                <h2>
-                  <AlertTriangle size={16} style={{ color: "var(--danger)" }} />
-                  Overdue tasks
-                  <span className="count-chip">{overdueTasks.length}</span>
-                </h2>
-              </div>
-
-              {overdueTasks.length ? (
-                <div className="task-list">
-                  {overdueTasks.map((t) => (
-                    <div key={t.id} style={{ display: "grid", gap: 6 }}>
-                      <TaskRow
-                        task={t}
-                        space={spaces.find((s) => s.id === t.spaceId)}
-                        onToggle={handleToggleTask}
-                        onEdit={setEditingTask}
-                        onDelete={handleDeleteTask}
-                      />
-                      <div style={{ display: "flex", gap: 6, paddingLeft: 32 }}>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ padding: "4px 10px", fontSize: 11.5 }}
-                          onClick={() => handleScheduleTask(t.id, today)}
-                        >
-                          Reschedule to today
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ padding: "4px 10px", fontSize: 11.5 }}
-                          onClick={() => handleScheduleTask(t.id, tomorrow)}
-                        >
-                          Snooze to tomorrow
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="empty-state">
-                  <strong>Zero overdue tasks</strong>
-                  <span>You’re on top of every deadline and schedule.</span>
-                </div>
-              )}
-            </div>
-          </div>
+        {/* VIEW: UNIFIED TASKS (Upcoming, By Priority, Overdue, Ongoing, Completed, All) */}
+        {activeView === "tasks" && (
+          <TasksView
+            tasks={filteredTasks}
+            spaces={spaces}
+            initialTab={tasksTab}
+            onToggleTask={handleToggleTask}
+            onEditTask={setEditingTask}
+            onDeleteTask={handleDeleteTask}
+            onToggleStar={handleToggleStar}
+            onScheduleTask={handleScheduleTask}
+          />
         )}
 
         {/* VIEW: SPACES */}
@@ -2133,7 +1915,8 @@ export function OverviewClient() {
                   className="btn-secondary"
                   onClick={() => {
                     setShowOverduePopup(false);
-                    setActiveView("overdue");
+                    setTasksTab("overdue");
+                    setActiveView("tasks");
                   }}
                 >
                   Open Overdue
