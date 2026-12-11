@@ -30,10 +30,7 @@ const patchSchema = z.object({
 });
 
 async function requireUid(req: NextRequest): Promise<string> {
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (!token) throw new Error("Unauthorized");
-  const { uid } = await verifyFirebaseIdToken(token);
+  const { uid } = await verifyFirebaseIdToken(req.headers.get("authorization"));
   return uid;
 }
 

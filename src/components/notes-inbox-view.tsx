@@ -209,9 +209,11 @@ export function NotesInboxView({
           pinned: false,
         }),
       });
-      if (!res.ok) throw new Error("Could not create note.");
-      const data = (await res.json()) as { note: Note };
-      setNotes((prev) => [data.note, ...prev]);
+      const data = (await res.json()) as { note?: Note; error?: string };
+      if (!res.ok || !data.note) {
+        throw new Error(data.error || "Could not create note.");
+      }
+      setNotes((prev) => [data.note!, ...prev]);
       selectNote(data.note);
     } catch (err) {
       onToast(
