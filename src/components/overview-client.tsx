@@ -1753,7 +1753,31 @@ export function OverviewClient() {
 
             <div className="stack-col">
               {TASK_PRIORITIES.map((priority) => {
-                const list = groupedTasks.filter((t) => t.priority === priority);
+                const list = groupedTasks
+                  .filter((t) => t.priority === priority)
+                  .slice()
+                  .sort((a, b) => {
+                    const rank = (t: Task): [number, string, string] => {
+                      if (t.status === "completed") {
+                        return [3, t.dueDate || "", t.scheduledTime || "99:99"];
+                      }
+                      if (t.dueDate && t.dueDate >= today) {
+                        return [0, t.dueDate, t.scheduledTime || "99:99"];
+                      }
+                      if (t.dueDate && t.dueDate < today) {
+                        return [1, t.dueDate, t.scheduledTime || "99:99"];
+                      }
+                      return [2, "9999-99-99", "99:99"];
+                    };
+                    const ra = rank(a);
+                    const rb = rank(b);
+                    if (ra[0] !== rb[0]) return ra[0] - rb[0];
+                    if (ra[0] === 3) {
+                      return (b.dueDate || "").localeCompare(a.dueDate || "");
+                    }
+                    if (ra[1] !== rb[1]) return ra[1].localeCompare(rb[1]);
+                    return ra[2].localeCompare(rb[2]);
+                  });
                 return (
                   <div className="panel" key={priority}>
                     <div className="panel-header">

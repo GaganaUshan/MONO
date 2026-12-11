@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import {
   Calendar,
   Check,
@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { todayKey } from "@/lib/date-utils";
 import {
   GoogleAccountStatus,
   Space,
@@ -64,6 +65,7 @@ export function SpacesView({
   const [moveTargetId, setMoveTargetId] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showCompleted, setShowCompleted] = useState(false);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -120,11 +122,45 @@ export function SpacesView({
     setDeleteTarget(space);
   };
 
+  const today = todayKey();
   const activeSpace =
     spaces.find((s) => s.id === selectedSpaceId) || spaces[0] || null;
-  const scopedTasks = activeSpace
-    ? tasks.filter((t) => t.spaceId === activeSpace.id && !t.archived)
-    : [];
+
+  const scopedTasks = useMemo(() => {
+    if (!activeSpace) return [];
+    const base = tasks.filter(
+      (t) =>
+        t.spaceId === activeSpace.id &&
+        !t.archived &&
+        (showCompleted ? true : t.status !== "completed")
+    );
+    const rank = (t: Task): [number, string, string] => {
+      if (t.status === "completed") {
+        // Completed last, most recent date first
+        return [3, t.dueDate ? `9999-${t.dueDate}` : "9999", t.scheduledTime || "99:99"];
+      }
+      if (t.dueDate && t.dueDate >= today) {
+        // Nearest upcoming (Today, Tomorrow, ...) first
+        return [0, t.dueDate, t.scheduledTime || "99:99"];
+      }
+      if (t.dueDate && t.dueDate < today) {
+        // Past-due open tasks next
+        return [1, t.dueDate, t.scheduledTime || "99:99"];
+      }
+      // Unscheduled open tasks after scheduled
+      return [2, "9999-99-99", "99:99"];
+    };
+    return base.slice().sort((a, b) => {
+      const ra = rank(a);
+      const rb = rank(b);
+      if (ra[0] !== rb[0]) return ra[0] - rb[0];
+      if (ra[0] === 3) {
+        return (b.dueDate || "").localeCompare(a.dueDate || "");
+      }
+      if (ra[1] !== rb[1]) return ra[1].localeCompare(rb[1]);
+      return ra[2].localeCompare(rb[2]);
+    });
+  }, [activeSpace, tasks, showCompleted, today]);
 
   return (
     <div style={{ display: "grid", gap: 20, marginTop: 22 }}>
@@ -352,11 +388,27 @@ export function SpacesView({
 
       {activeSpace && (
         <div className="panel">
-          <div className="panel-header">
+          <div className="panel-header" style={{ flexWrap: "wrap" }}>
             <h2>
               {activeSpace.name} tasks
               <span className="count-chip">{scopedTasks.length}</span>
             </h2>
+            <div className="segmented">
+              <button
+                type="button"
+                className={!showCompleted ? "active" : ""}
+                onClick={() => setShowCompleted(false)}
+              >
+                Upcoming / Open
+              </button>
+              <button
+                type="button"
+                className={showCompleted ? "active" : ""}
+                onClick={() => setShowCompleted(true)}
+              >
+                Include completed
+              </button>
+            </div>
           </div>
 
           {scopedTasks.length ? (
