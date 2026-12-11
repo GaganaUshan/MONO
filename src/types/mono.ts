@@ -37,6 +37,20 @@ export type NavView =
   | "reports"
   | "settings";
 
+export type NoteVibe = "note" | "poem" | "journal" | "quote" | "idea";
+export type NoteFont = "sans" | "serif" | "mono";
+
+export interface Note {
+  id: string;
+  title: string;
+  content: string;
+  vibe: NoteVibe;
+  font: NoteFont;
+  pinned?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Subtask {
   id: string;
   title: string;

@@ -30,6 +30,7 @@ import {
   BarChart3,
   CalendarDays,
   CheckCircle2,
+  Feather,
   FolderKanban,
   Inbox,
   LayoutDashboard,
@@ -80,6 +81,7 @@ import { CalendarView } from "./calendar-view";
 import { InsightsView } from "./insights-view";
 import { LoadingScreen } from "./loading-screen";
 import { MonoLogo } from "./mono-logo";
+import { NotesInboxView } from "./notes-inbox-view";
 import { ReportsView } from "./reports-view";
 import { SettingsView } from "./settings-view";
 import { SpacesView } from "./spaces-view";
@@ -98,7 +100,7 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "inbox", label: "Inbox", icon: Inbox },
+  { id: "inbox", label: "Notes", icon: Feather },
   { id: "tasks", label: "Tasks", icon: ListTodo },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "spaces", label: "Spaces", icon: FolderKanban },
@@ -956,8 +958,9 @@ export function OverviewClient() {
       subtitle: "One clear view of what needs your attention today.",
     },
     inbox: {
-      title: "Inbox",
-      subtitle: "Capture first, then prioritize or schedule when ready.",
+      title: "Notes & Studio",
+      subtitle:
+        "A calm writing space for notes, journals, and poetry — with Spotify-style Share Cards and Task Inbox.",
     },
     tasks: {
       title: "Tasks",
@@ -1599,87 +1602,40 @@ export function OverviewClient() {
           </div>
         )}
 
-        {/* VIEW: INBOX */}
+        {/* VIEW: NOTES & WRITING STUDIO (+ TASK INBOX) */}
         {activeView === "inbox" && (
-          <div style={{ display: "grid", gap: 20, marginTop: 22 }}>
-            <div className="panel">
-              <div className="panel-header">
-                <h2>Quick capture to Inbox</h2>
-              </div>
-              <form className="quick-add-main" onSubmit={handleQuickAdd}>
-                <input
-                  value={quickTitle}
-                  onChange={(e) => setQuickTitle(e.target.value)}
-                  placeholder="Dump a thought or task into your Inbox…"
-                  maxLength={280}
-                  required
-                />
-                <button
-                  type="submit"
-                  className="btn-primary-sm"
-                  disabled={!quickTitle.trim() || !quickSpaceId || submitting}
-                >
-                  <Plus size={15} />
-                  Capture
-                </button>
-              </form>
-            </div>
-
-            <div className="panel">
-              <div className="panel-header">
-                <h2>
-                  Untriaged tasks
-                  <span className="count-chip">{inboxTasks.length}</span>
-                </h2>
-              </div>
-
-              {inboxTasks.length ? (
-                <div className="task-list">
-                  {inboxTasks.map((t) => (
-                    <div key={t.id} style={{ display: "grid", gap: 6 }}>
-                      <TaskRow
-                        task={t}
-                        space={spaces.find((s) => s.id === t.spaceId)}
-                        onToggle={handleToggleTask}
-                        onEdit={setEditingTask}
-                        onDelete={handleDeleteTask}
-                      />
-                      <div
-                        style={{
-                          display: "flex",
-                          gap: 6,
-                          paddingLeft: 32,
-                          flexWrap: "wrap",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ padding: "4px 10px", fontSize: 11.5 }}
-                          onClick={() => handleScheduleTask(t.id, today)}
-                        >
-                          Schedule today
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ padding: "4px 10px", fontSize: 11.5 }}
-                          onClick={() => handleScheduleTask(t.id, tomorrow)}
-                        >
-                          Tomorrow
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="empty-state">
-                  <strong>Inbox zero</strong>
-                  <span>Every captured task has been scheduled or started.</span>
-                </div>
-              )}
-            </div>
-          </div>
+          <NotesInboxView
+            user={user}
+            accentColor={preferences.accentColor || "#d7ff5f"}
+            spaces={spaces}
+            inboxTasks={inboxTasks}
+            quickTitle={quickTitle}
+            quickSpaceId={quickSpaceId}
+            submitting={submitting}
+            onQuickTitleChange={setQuickTitle}
+            onQuickAdd={handleQuickAdd}
+            onScheduleTask={handleScheduleTask}
+            onToggleTask={handleToggleTask}
+            onEditTask={setEditingTask}
+            onDeleteTask={handleDeleteTask}
+            onConvertNoteToTask={async (title, notesBody) => {
+              const targetSpace = quickSpaceId || spaces[0]?.id;
+              if (!targetSpace) return;
+              try {
+                await createTask({
+                  title: title.slice(0, 280),
+                  notes: notesBody.slice(0, 2000),
+                  spaceId: targetSpace,
+                  priority: preferences.defaultPriority || "medium",
+                  dueDate: today,
+                });
+                showToast("success", `Added "${title.slice(0, 40)}" to today's tasks.`);
+              } catch (err) {
+                showToast("error", formatFirebaseError(err));
+              }
+            }}
+            onToast={showToast}
+          />
         )}
 
         {/* VIEW: CALENDAR */}
