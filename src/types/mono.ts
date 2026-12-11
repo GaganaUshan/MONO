@@ -66,6 +66,7 @@ export interface Task {
   subtasks?: Subtask[];
   recurrence?: RecurrenceRule;
   recurrenceDays?: number[] | null; // 0=Sun..6=Sat for weekly BYDAY rules
+  recurrenceUntil?: string | null; // YYYY-MM-DD end date for recurring series (RRULE UNTIL)
   starred?: boolean;
   reminderMinutes?: number | null; // e.g., 10, 30, 60, 1440
   archived?: boolean;

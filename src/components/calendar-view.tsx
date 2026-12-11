@@ -197,6 +197,7 @@ export function CalendarView({
 
       for (const dk of sortedCandidates) {
         if (dk <= t.dueDate) continue;
+        if (t.recurrenceUntil && dk > t.recurrenceUntil) continue;
         const [cy, cm, cd] = dk.split("-").map(Number);
         const cellDt = new Date(cy, cm - 1, cd);
         const diffDays = Math.round(
