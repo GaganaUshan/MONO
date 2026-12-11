@@ -261,8 +261,11 @@ export function CalendarView({
       month: "short",
       day: "numeric",
     }).format(new Date(fy, fm - 1, fd));
+    if (fm === lm && fy === ly) {
+      return `${startFmt} – ${ld}, ${ly}`;
+    }
     const endFmt = new Intl.DateTimeFormat("en-US", {
-      month: fm === lm ? undefined : "short",
+      month: "short",
       day: "numeric",
       year: "numeric",
     }).format(new Date(ly, lm - 1, ld));
@@ -348,8 +351,8 @@ export function CalendarView({
   const renderTimeGrid = (dates: string[]) => {
     const isSingleDay = dates.length === 1;
     const colTemplate = isSingleDay
-      ? "58px minmax(0, 1fr)"
-      : "58px repeat(7, minmax(112px, 1fr))";
+      ? "54px minmax(0, 1fr)"
+      : "54px repeat(7, minmax(92px, 1fr))";
 
     return (
       <div className="timegrid-wrap">
@@ -490,74 +493,123 @@ export function CalendarView({
                     </div>
                   )}
 
-                  {/* Positioned Event Cards */}
-                  {timedTasks.map((t, idx) => {
-                    const mins = parseMinutes(t.scheduledTime);
-                    if (mins === null) return null;
-                    const clampedMins = Math.max(
-                      START_HOUR * 60,
-                      Math.min(END_HOUR * 60 + 30, mins)
-                    );
-                    const top = ((clampedMins - START_HOUR * 60) / 60) * HOUR_HEIGHT;
-                    // Slight horizontal offset if multiple events start in the same hour
-                    const sameHourBefore = timedTasks
-                      .slice(0, idx)
-                      .filter((other) => {
-                        const om = parseMinutes(other.scheduledTime);
-                        return om !== null && Math.abs(om - mins) < 45;
-                      }).length;
-                    const offsetPx = Math.min(sameHourBefore * 10, 24);
-                    const spaceName = spaces.find((s) => s.id === t.spaceId)?.name;
+                  {/* Positioned Event Cards (side-by-side lanes when overlapping) */}
+                  {(() => {
+                    const items = timedTasks
+                      .map((t) => {
+                        const mins = parseMinutes(t.scheduledTime);
+                        if (mins === null) return null;
+                        const clamped = Math.max(
+                          START_HOUR * 60,
+                          Math.min(END_HOUR * 60 + 30, mins)
+                        );
+                        return { task: t, start: clamped, end: clamped + 55 };
+                      })
+                      .filter(Boolean) as Array<{
+                      task: Task;
+                      start: number;
+                      end: number;
+                    }>;
 
-                    return (
-                      <div
-                        key={t.id}
-                        className={[
-                          "timegrid-event",
-                          t.syncSource === "google" ? "is-google" : "is-mono",
-                          t.status === "completed" ? "is-done" : "",
-                          t.priority === "critical" ? "is-critical" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        style={{
-                          top: top + 2,
-                          left: 4 + offsetPx,
-                          right: 4,
-                          minHeight: HOUR_HEIGHT - 6,
-                        }}
-                        onClick={() => onEditTask(t)}
-                      >
-                        <div className="timegrid-event-top">
-                          <button
-                            type="button"
-                            className={`timegrid-event-check ${
-                              t.status === "completed" ? "checked" : ""
-                            }`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleTask(t);
-                            }}
-                            aria-label={
-                              t.status === "completed"
-                                ? "Reopen task"
-                                : "Complete task"
-                            }
-                          >
-                            {t.status === "completed" && <Check size={10} />}
-                          </button>
-                          <span className="timegrid-event-title">{t.title}</span>
+                    // Assign non-overlapping side-by-side columns within each collision cluster
+                    const layout: Array<{
+                      task: Task;
+                      start: number;
+                      col: number;
+                      totalCols: number;
+                    }> = [];
+
+                    let cluster: typeof items = [];
+                    let clusterEnd = -1;
+
+                    const flushCluster = () => {
+                      if (!cluster.length) return;
+                      const colEnds: number[] = [];
+                      const placed: Array<{ task: Task; start: number; col: number }> = [];
+                      for (const item of cluster) {
+                        let assigned = colEnds.findIndex((endMin) => endMin <= item.start);
+                        if (assigned === -1) {
+                          assigned = colEnds.length;
+                          colEnds.push(item.end);
+                        } else {
+                          colEnds[assigned] = item.end;
+                        }
+                        placed.push({ task: item.task, start: item.start, col: assigned });
+                      }
+                      const totalCols = Math.max(1, colEnds.length);
+                      for (const p of placed) {
+                        layout.push({ ...p, totalCols });
+                      }
+                      cluster = [];
+                      clusterEnd = -1;
+                    };
+
+                    for (const item of items) {
+                      if (cluster.length > 0 && item.start >= clusterEnd) {
+                        flushCluster();
+                      }
+                      cluster.push(item);
+                      clusterEnd = Math.max(clusterEnd, item.end);
+                    }
+                    flushCluster();
+
+                    return layout.map(({ task: t, start, col, totalCols }) => {
+                      const top = ((start - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+                      const widthPct = 100 / totalCols;
+                      const leftPct = col * widthPct;
+                      const spaceName = spaces.find((s) => s.id === t.spaceId)?.name;
+
+                      return (
+                        <div
+                          key={t.id}
+                          className={[
+                            "timegrid-event",
+                            t.syncSource === "google" ? "is-google" : "is-mono",
+                            t.status === "completed" ? "is-done" : "",
+                            t.priority === "critical" ? "is-critical" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          style={{
+                            top: top + 2,
+                            left: `calc(${leftPct}% + 3px)`,
+                            width: `calc(${widthPct}% - 6px)`,
+                            minHeight: HOUR_HEIGHT - 6,
+                          }}
+                          onClick={() => onEditTask(t)}
+                          title={`${t.title} · ${formatTime12(t.scheduledTime || "")}${spaceName ? ` · ${spaceName}` : ""}`}
+                        >
+                          <div className="timegrid-event-top">
+                            <button
+                              type="button"
+                              className={`timegrid-event-check ${
+                                t.status === "completed" ? "checked" : ""
+                              }`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleTask(t);
+                              }}
+                              aria-label={
+                                t.status === "completed"
+                                  ? "Reopen task"
+                                  : "Complete task"
+                              }
+                            >
+                              {t.status === "completed" && <Check size={10} />}
+                            </button>
+                            <span className="timegrid-event-title">{t.title}</span>
+                          </div>
+                          <div className="timegrid-event-meta">
+                            <span>{formatTime12(t.scheduledTime || "")}</span>
+                            {totalCols === 1 && spaceName && <span>· {spaceName}</span>}
+                            {t.recurrence && t.recurrence !== "none" && (
+                              <Repeat size={10} style={{ flexShrink: 0 }} />
+                            )}
+                          </div>
                         </div>
-                        <div className="timegrid-event-meta">
-                          <span>{formatTime12(t.scheduledTime || "")}</span>
-                          {spaceName && <span>· {spaceName}</span>}
-                          {t.recurrence && t.recurrence !== "none" && (
-                            <Repeat size={10} />
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
                 </div>
               );
             })}

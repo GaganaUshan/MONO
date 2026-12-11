@@ -2421,8 +2421,8 @@ a:focus-visible {
 
 .cal-shell {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 18px;
+  grid-template-columns: minmax(250px, 272px) minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
 }
 
@@ -2430,6 +2430,12 @@ a:focus-visible {
   display: grid;
   gap: 14px;
   align-content: start;
+  min-width: 0;
+}
+
+.cal-rail > .panel {
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* Mini Month Calendar */
@@ -2529,6 +2535,7 @@ a:focus-visible {
   margin-bottom: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
 
 .cal-quick-row {
@@ -2536,6 +2543,13 @@ a:focus-visible {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cal-quick-row select {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cal-time-pill {
@@ -2831,13 +2845,13 @@ a:focus-visible {
 }
 
 .timegrid-allday-pill {
-  border: 1px solid var(--accent-border);
-  background: var(--accent-dim);
-  color: var(--text);
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: var(--accent);
+  color: var(--accent-ink);
   border-radius: 6px;
   padding: 2px 6px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   text-align: left;
   display: flex;
   align-items: center;
@@ -2853,12 +2867,11 @@ a:focus-visible {
 }
 
 .timegrid-allday-pill.is-google {
-  border-color: rgba(110, 198, 255, 0.4);
-  background: var(--info-dim);
+  border-left: 3px solid var(--accent-ink);
 }
 
 .timegrid-allday-pill.is-done {
-  opacity: 0.55;
+  opacity: 0.72;
   text-decoration: line-through;
 }
 
@@ -2936,86 +2949,81 @@ a:focus-visible {
   background: var(--accent);
 }
 
-/* Positioned Event Blocks */
+/* Positioned Event Blocks — Solid Theme Accent Fill with Auto-Contrast Ink */
 .timegrid-event {
   position: absolute;
   z-index: 5;
-  border-radius: 11px;
-  padding: 7px 9px;
+  border-radius: 10px;
+  padding: 6px 8px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   overflow: hidden;
-  border: 1px solid var(--accent-border);
-  background: var(--surface-2);
-  border-left: 3px solid var(--accent);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
-  transition: transform 0.12s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  transition: transform 0.12s ease, filter 0.14s ease, box-shadow 0.14s ease;
 }
 
 :root[data-theme="light"] .timegrid-event {
-  background: #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
 }
 
 .timegrid-event:hover {
   transform: translateY(-1px);
   z-index: 8;
-  border-color: var(--accent);
+  filter: brightness(1.05);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.3);
 }
 
 .timegrid-event.is-google {
-  border-color: rgba(110, 198, 255, 0.4);
-  border-left-color: var(--info);
-  background: var(--info-dim);
-}
-
-:root[data-theme="light"] .timegrid-event.is-google {
-  background: #eef7ff;
-  border-color: rgba(0, 112, 201, 0.3);
-  border-left-color: var(--info);
+  border-left: 3px solid var(--accent-ink);
 }
 
 .timegrid-event.is-critical {
-  border-left-color: var(--danger);
+  border-left: 3px solid var(--danger);
 }
 
 .timegrid-event.is-done {
-  opacity: 0.55;
+  opacity: 0.72;
 }
 
 .timegrid-event-top {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 
 .timegrid-event-check {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   border-radius: 4px;
-  border: 1.5px solid var(--line-strong);
+  border: 1.5px solid var(--accent-ink);
   background: transparent;
-  color: var(--accent-ink);
+  color: var(--accent);
   display: grid;
   place-items: center;
   flex-shrink: 0;
   padding: 0;
   margin-top: 1px;
+  opacity: 0.85;
 }
 
 .timegrid-event-check.checked {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--accent);
+  opacity: 1;
 }
 
 .timegrid-event-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.25;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  line-height: 1.2;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -3024,15 +3032,17 @@ a:focus-visible {
 
 .timegrid-event.is-done .timegrid-event-title {
   text-decoration: line-through;
-  color: var(--muted);
+  opacity: 0.8;
 }
 
 .timegrid-event-meta {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
-  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  opacity: 0.78;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
