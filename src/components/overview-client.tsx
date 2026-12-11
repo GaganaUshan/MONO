@@ -1659,9 +1659,22 @@ export function OverviewClient() {
             tasks={filteredTasks}
             spaces={spaces}
             defaultSpaceId={quickSpaceId}
-            onAddTask={async ({ title, spaceId, priority, dueDate }) => {
+            googleAccounts={googleStatus?.accounts || []}
+            onAddTask={async ({
+              title,
+              spaceId,
+              priority,
+              dueDate,
+              scheduledTime,
+            }) => {
               try {
-                await createTask({ title, spaceId, priority, dueDate });
+                await createTask({
+                  title,
+                  spaceId,
+                  priority,
+                  dueDate,
+                  scheduledTime: scheduledTime ?? null,
+                });
                 showToast("success", "Task scheduled.");
               } catch (err) {
                 showToast("error", formatFirebaseError(err));

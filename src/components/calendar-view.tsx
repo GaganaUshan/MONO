@@ -1,7 +1,16 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Calendar as CalendarIcon,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Link2,
+  Plus,
+  Repeat,
+} from "lucide-react";
 import {
   addDaysKey,
   formatShortDate,
@@ -9,18 +18,25 @@ import {
   getWeekDates,
   todayKey,
 } from "@/lib/date-utils";
-import { Space, Task, TaskPriority } from "@/types/mono";
+import {
+  GoogleAccountStatus,
+  Space,
+  Task,
+  TaskPriority,
+} from "@/types/mono";
 import { TaskRow } from "./task-row";
 
 interface CalendarViewProps {
   tasks: Task[];
   spaces: Space[];
   defaultSpaceId: string;
+  googleAccounts?: GoogleAccountStatus[];
   onAddTask: (payload: {
     title: string;
     spaceId: string;
     priority: TaskPriority;
     dueDate: string;
+    scheduledTime?: string | null;
   }) => Promise<void>;
   onScheduleTask: (taskId: string, dueDate: string) => Promise<void>;
   onToggleTask: (task: Task) => void;
@@ -28,14 +44,57 @@ interface CalendarViewProps {
   onDeleteTask: (task: Task) => void;
 }
 
-type CalMode = "month" | "week" | "day" | "agenda";
+type CalMode = "day" | "week" | "month" | "agenda";
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS_MINI = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const START_HOUR = 6;
+const END_HOUR = 22;
+const HOUR_HEIGHT = 58;
+const HOURS = Array.from(
+  { length: END_HOUR - START_HOUR + 1 },
+  (_, i) => START_HOUR + i
+);
+
+function formatHourLabel(hour: number): string {
+  const suffix = hour >= 12 ? "PM" : "AM";
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h12} ${suffix}`;
+}
+
+function formatTime12(hhmm: string): string {
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return hhmm;
+  const suffix = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+function parseMinutes(hhmm: string | null | undefined): number | null {
+  if (!hhmm) return null;
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+}
+
+function formatGmtOffset(): string {
+  const offsetMin = -new Date().getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMin);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return m === 0 ? `GMT${sign}${h}` : `GMT${sign}${h}:${String(m).padStart(2, "0")}`;
+}
 
 export function CalendarView({
   tasks,
   spaces,
   defaultSpaceId,
+  googleAccounts = [],
   onAddTask,
   onScheduleTask,
   onToggleTask,
@@ -43,14 +102,57 @@ export function CalendarView({
   onDeleteTask,
 }: CalendarViewProps) {
   const today = todayKey();
-  const [mode, setMode] = useState<CalMode>("month");
+  const [mode, setMode] = useState<CalMode>("week");
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
   const [selectedDate, setSelectedDate] = useState(today);
   const [quickTitle, setQuickTitle] = useState("");
+  const [quickSpaceId, setQuickSpaceId] = useState(defaultSpaceId);
+  const [quickTime, setQuickTime] = useState("");
+  const [quickPriority, setQuickPriority] = useState<TaskPriority>("medium");
   const [busy, setBusy] = useState(false);
+  const [hiddenSpaceIds, setHiddenSpaceIds] = useState<Record<string, boolean>>({});
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  });
+
+  const quickInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!quickSpaceId && defaultSpaceId) {
+      setQuickSpaceId(defaultSpaceId);
+    }
+  }, [defaultSpaceId, quickSpaceId]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const d = new Date();
+      setNowMinutes(d.getHours() * 60 + d.getMinutes());
+    }, 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Map each Space to its connected Google Calendar account (or Main account fallback)
+  const accountBySpaceId = useMemo(() => {
+    const map = new Map<string, GoogleAccountStatus>();
+    const mainAcc = googleAccounts.find((a) => a.isMain) || null;
+    for (const acc of googleAccounts) {
+      if (acc.spaceId) {
+        map.set(acc.spaceId, acc);
+      }
+    }
+    if (mainAcc) {
+      for (const sp of spaces) {
+        if (!map.has(sp.id)) {
+          map.set(sp.id, mainAcc);
+        }
+      }
+    }
+    return map;
+  }, [googleAccounts, spaces]);
 
   const cells = useMemo(
     () => getMonthGrid(cursor.year, cursor.month),
@@ -59,6 +161,12 @@ export function CalendarView({
 
   const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate]);
 
+  const visibleTasks = useMemo(
+    () => tasks.filter((t) => !t.archived && !hiddenSpaceIds[t.spaceId]),
+    [tasks, hiddenSpaceIds]
+  );
+
+  // Project tasks (including recurring tasks virtually) across both month grid and active week
   const tasksByDate = useMemo(() => {
     const map = new Map<string, Task[]>();
     const addEntry = (dateKey: string, task: Task) => {
@@ -69,14 +177,16 @@ export function CalendarView({
       }
     };
 
-    const windowStart = cells[0]?.dateKey || today;
-    const windowEnd = cells[cells.length - 1]?.dateKey || today;
+    const candidateDateKeys = new Set<string>();
+    for (const cell of cells) candidateDateKeys.add(cell.dateKey);
+    for (const dk of weekDates) candidateDateKeys.add(dk);
+    candidateDateKeys.add(selectedDate);
+    const sortedCandidates = Array.from(candidateDateKeys).sort();
 
-    for (const t of tasks) {
-      if (!t.dueDate || t.archived) continue;
+    for (const t of visibleTasks) {
+      if (!t.dueDate) continue;
       addEntry(t.dueDate, t);
 
-      // Project recurring tasks virtually across visible calendar dates (zero duplicate DB records)
       if (!t.recurrence || t.recurrence === "none" || t.status === "completed") {
         continue;
       }
@@ -84,11 +194,9 @@ export function CalendarView({
       if (!sy || !sm || !sd) continue;
       const startDt = new Date(sy, sm - 1, sd);
 
-      for (const cell of cells) {
-        if (cell.dateKey <= t.dueDate || cell.dateKey < windowStart || cell.dateKey > windowEnd) {
-          continue;
-        }
-        const [cy, cm, cd] = cell.dateKey.split("-").map(Number);
+      for (const dk of sortedCandidates) {
+        if (dk <= t.dueDate) continue;
+        const [cy, cm, cd] = dk.split("-").map(Number);
         const cellDt = new Date(cy, cm - 1, cd);
         const diffDays = Math.round(
           (cellDt.getTime() - startDt.getTime()) / (24 * 60 * 60 * 1000)
@@ -96,32 +204,78 @@ export function CalendarView({
         if (diffDays <= 0) continue;
 
         if (t.recurrence === "daily") {
-          addEntry(cell.dateKey, t);
+          addEntry(dk, t);
         } else if (t.recurrence === "weekly" && diffDays % 7 === 0) {
-          addEntry(cell.dateKey, t);
+          addEntry(dk, t);
         } else if (t.recurrence === "monthly" && cd === sd) {
-          addEntry(cell.dateKey, t);
+          addEntry(dk, t);
         } else if (t.recurrence === "yearly" && cm === sm && cd === sd) {
-          addEntry(cell.dateKey, t);
+          addEntry(dk, t);
         }
       }
     }
+
+    // Sort each day's tasks by scheduledTime
+    for (const [k, list] of map.entries()) {
+      list.sort((a, b) =>
+        (a.scheduledTime || "99:99").localeCompare(b.scheduledTime || "99:99")
+      );
+      map.set(k, list);
+    }
     return map;
-  }, [tasks, cells, today]);
+  }, [visibleTasks, cells, weekDates, selectedDate]);
 
   const selectedTasks = tasksByDate.get(selectedDate) || [];
-  const unscheduledOpen = tasks.filter(
-    (t) => !t.dueDate && t.status !== "completed" && !t.archived
+  const unscheduledOpen = useMemo(
+    () =>
+      visibleTasks.filter((t) => !t.dueDate && t.status !== "completed"),
+    [visibleTasks]
   );
 
-  const agendaDates = useMemo(() => {
-    return Array.from(tasksByDate.keys()).sort();
-  }, [tasksByDate]);
+  const agendaDates = useMemo(
+    () => Array.from(tasksByDate.keys()).sort(),
+    [tasksByDate]
+  );
 
   const monthLabel = new Intl.DateTimeFormat("en-US", {
     month: "long",
     year: "numeric",
   }).format(new Date(cursor.year, cursor.month, 1));
+
+  const headerRangeLabel = useMemo(() => {
+    if (mode === "month" || mode === "agenda") return monthLabel;
+    if (mode === "day") {
+      const [y, m, d] = selectedDate.split("-").map(Number);
+      return new Intl.DateTimeFormat("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      }).format(new Date(y, m - 1, d));
+    }
+    const first = weekDates[0];
+    const last = weekDates[6];
+    const [fy, fm, fd] = first.split("-").map(Number);
+    const [ly, lm, ld] = last.split("-").map(Number);
+    const startFmt = new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+    }).format(new Date(fy, fm - 1, fd));
+    const endFmt = new Intl.DateTimeFormat("en-US", {
+      month: fm === lm ? undefined : "short",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date(ly, lm - 1, ld));
+    return `${startFmt} – ${endFmt}`;
+  }, [mode, monthLabel, selectedDate, weekDates]);
+
+  const selectDateAndSyncMonth = (dateKey: string) => {
+    setSelectedDate(dateKey);
+    const [y, m] = dateKey.split("-").map(Number);
+    if (y && m) {
+      setCursor({ year: y, month: m - 1 });
+    }
+  };
 
   const shiftPeriod = (delta: number) => {
     if (mode === "month") {
@@ -130,9 +284,12 @@ export function CalendarView({
       return;
     }
     const next = addDaysKey(selectedDate, mode === "week" ? delta * 7 : delta);
-    setSelectedDate(next);
-    const [y, m] = next.split("-").map(Number);
-    setCursor({ year: y, month: m - 1 });
+    selectDateAndSyncMonth(next);
+  };
+
+  const shiftMiniMonth = (delta: number) => {
+    const dt = new Date(cursor.year, cursor.month + delta, 1);
+    setCursor({ year: dt.getFullYear(), month: dt.getMonth() });
   };
 
   const jumpToday = () => {
@@ -141,78 +298,641 @@ export function CalendarView({
     setSelectedDate(today);
   };
 
+  const handleSlotClick = (dateKey: string, hour: number) => {
+    selectDateAndSyncMonth(dateKey);
+    setQuickTime(`${String(hour).padStart(2, "0")}:00`);
+    setTimeout(() => {
+      quickInputRef.current?.focus();
+    }, 30);
+  };
+
   const handleAddForDay = async (e: FormEvent) => {
     e.preventDefault();
-    if (!quickTitle.trim() || !defaultSpaceId) return;
+    const targetSpace = quickSpaceId || defaultSpaceId;
+    if (!quickTitle.trim() || !targetSpace) return;
     setBusy(true);
     try {
       await onAddTask({
         title: quickTitle.trim(),
-        spaceId: defaultSpaceId,
-        priority: "medium",
+        spaceId: targetSpace,
+        priority: quickPriority,
         dueDate: selectedDate,
+        scheduledTime: quickTime.trim() || null,
       });
       setQuickTitle("");
+      setQuickTime("");
     } finally {
       setBusy(false);
     }
   };
 
+  const toggleSpaceVisibility = (spaceId: string) => {
+    setHiddenSpaceIds((prev) => ({
+      ...prev,
+      [spaceId]: !prev[spaceId],
+    }));
+  };
+
+  const selectedQuickAccount = accountBySpaceId.get(quickSpaceId || defaultSpaceId);
+  const gmtLabel = useMemo(() => formatGmtOffset(), []);
+
+  // Compute current time indicator position
+  const nowTopPx = useMemo(() => {
+    const minFromStart = nowMinutes - START_HOUR * 60;
+    if (minFromStart < 0 || nowMinutes > (END_HOUR + 1) * 60) return null;
+    return (minFromStart / 60) * HOUR_HEIGHT;
+  }, [nowMinutes]);
+
+  const activeTimeGridDates = mode === "day" ? [selectedDate] : weekDates;
+
+  const renderTimeGrid = (dates: string[]) => {
+    const isSingleDay = dates.length === 1;
+    const colTemplate = isSingleDay
+      ? "58px minmax(0, 1fr)"
+      : "58px repeat(7, minmax(112px, 1fr))";
+
+    return (
+      <div className="timegrid-wrap">
+        <div className="timegrid-scroll">
+          {/* Column Headers */}
+          <div
+            className="timegrid-head"
+            style={{ gridTemplateColumns: colTemplate }}
+          >
+            <div className="timegrid-gmt">{gmtLabel}</div>
+            {dates.map((dk) => {
+              const [y, m, d] = dk.split("-").map(Number);
+              const dt = new Date(y, m - 1, d);
+              const wd = WEEKDAYS_SHORT[dt.getDay()];
+              const isToday = dk === today;
+              const isSelected = dk === selectedDate;
+              return (
+                <button
+                  key={dk}
+                  type="button"
+                  onClick={() => selectDateAndSyncMonth(dk)}
+                  className={[
+                    "timegrid-day-head",
+                    isToday ? "is-today" : "",
+                    isSelected ? "is-selected" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <span className="timegrid-day-num">
+                    {String(d).padStart(2, "0")}
+                  </span>
+                  <span className="timegrid-day-wd">{wd}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* All-Day / Untimed Strip */}
+          <div
+            className="timegrid-allday"
+            style={{ gridTemplateColumns: colTemplate }}
+          >
+            <div className="timegrid-allday-label">All day</div>
+            {dates.map((dk) => {
+              const untimed = (tasksByDate.get(dk) || []).filter(
+                (t) => !t.scheduledTime
+              );
+              return (
+                <div
+                  key={dk}
+                  className={`timegrid-allday-cell ${
+                    dk === selectedDate ? "is-selected" : ""
+                  }`}
+                  onClick={() => selectDateAndSyncMonth(dk)}
+                >
+                  {untimed.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditTask(t);
+                      }}
+                      className={[
+                        "timegrid-allday-pill",
+                        t.status === "completed" ? "is-done" : "",
+                        t.syncSource === "google" ? "is-google" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      title={t.title}
+                    >
+                      {t.recurrence && t.recurrence !== "none" && (
+                        <Repeat size={10} style={{ flexShrink: 0 }} />
+                      )}
+                      <span>{t.title}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Hourly Grid Body */}
+          <div
+            className="timegrid-body"
+            style={{ gridTemplateColumns: colTemplate }}
+          >
+            {/* Left Hour Axis */}
+            <div className="timegrid-axis">
+              {HOURS.map((h) => (
+                <div
+                  key={h}
+                  className="timegrid-hour-label"
+                  style={{ height: HOUR_HEIGHT }}
+                >
+                  <span>{formatHourLabel(h)}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Day Columns */}
+            {dates.map((dk) => {
+              const timedTasks = (tasksByDate.get(dk) || []).filter(
+                (t) => Boolean(t.scheduledTime)
+              );
+              const isToday = dk === today;
+              const isSelected = dk === selectedDate;
+
+              return (
+                <div
+                  key={dk}
+                  className={`timegrid-col ${
+                    isSelected ? "is-selected" : ""
+                  }`}
+                  style={{ height: HOURS.length * HOUR_HEIGHT }}
+                >
+                  {/* Clickable Hour Slots */}
+                  {HOURS.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      className="timegrid-slot"
+                      style={{ height: HOUR_HEIGHT }}
+                      onClick={() => handleSlotClick(dk, h)}
+                      aria-label={`Schedule task on ${dk} at ${formatHourLabel(h)}`}
+                    />
+                  ))}
+
+                  {/* Live Current Time Line */}
+                  {isToday && nowTopPx !== null && (
+                    <div
+                      className="timegrid-now-line"
+                      style={{ top: nowTopPx }}
+                    >
+                      <span className="timegrid-now-dot" />
+                    </div>
+                  )}
+
+                  {/* Positioned Event Cards */}
+                  {timedTasks.map((t, idx) => {
+                    const mins = parseMinutes(t.scheduledTime);
+                    if (mins === null) return null;
+                    const clampedMins = Math.max(
+                      START_HOUR * 60,
+                      Math.min(END_HOUR * 60 + 30, mins)
+                    );
+                    const top = ((clampedMins - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+                    // Slight horizontal offset if multiple events start in the same hour
+                    const sameHourBefore = timedTasks
+                      .slice(0, idx)
+                      .filter((other) => {
+                        const om = parseMinutes(other.scheduledTime);
+                        return om !== null && Math.abs(om - mins) < 45;
+                      }).length;
+                    const offsetPx = Math.min(sameHourBefore * 10, 24);
+                    const spaceName = spaces.find((s) => s.id === t.spaceId)?.name;
+
+                    return (
+                      <div
+                        key={t.id}
+                        className={[
+                          "timegrid-event",
+                          t.syncSource === "google" ? "is-google" : "is-mono",
+                          t.status === "completed" ? "is-done" : "",
+                          t.priority === "critical" ? "is-critical" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        style={{
+                          top: top + 2,
+                          left: 4 + offsetPx,
+                          right: 4,
+                          minHeight: HOUR_HEIGHT - 6,
+                        }}
+                        onClick={() => onEditTask(t)}
+                      >
+                        <div className="timegrid-event-top">
+                          <button
+                            type="button"
+                            className={`timegrid-event-check ${
+                              t.status === "completed" ? "checked" : ""
+                            }`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleTask(t);
+                            }}
+                            aria-label={
+                              t.status === "completed"
+                                ? "Reopen task"
+                                : "Complete task"
+                            }
+                          >
+                            {t.status === "completed" && <Check size={10} />}
+                          </button>
+                          <span className="timegrid-event-title">{t.title}</span>
+                        </div>
+                        <div className="timegrid-event-meta">
+                          <span>{formatTime12(t.scheduledTime || "")}</span>
+                          {spaceName && <span>· {spaceName}</span>}
+                          {t.recurrence && t.recurrence !== "none" && (
+                            <Repeat size={10} />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div style={{ display: "grid", gap: 16, marginTop: 20 }}>
-      <div className="filter-bar" style={{ margin: 0 }}>
-        <div className="segmented">
-          {(["month", "week", "day", "agenda"] as CalMode[]).map((m) => (
+    <div className="cal-page">
+      {/* Top Calendar Control Strip */}
+      <div className="cal-topbar">
+        <div className="segmented" role="tablist" aria-label="Calendar view mode">
+          {(
+            [
+              { id: "day", label: "Daily" },
+              { id: "week", label: "Weekly" },
+              { id: "month", label: "Monthly" },
+              { id: "agenda", label: "Agenda" },
+            ] as Array<{ id: CalMode; label: string }>
+          ).map((item) => (
             <button
-              key={m}
+              key={item.id}
               type="button"
-              className={mode === m ? "active" : ""}
-              onClick={() => setMode(m)}
-              style={{ textTransform: "capitalize" }}
+              role="tab"
+              aria-selected={mode === item.id}
+              className={mode === item.id ? "active" : ""}
+              onClick={() => setMode(item.id)}
             >
-              {m}
+              {item.label}
             </button>
           ))}
         </div>
 
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <div className="cal-topbar-right">
           <button type="button" className="btn-secondary" onClick={jumpToday}>
             Today
           </button>
+          <div className="cal-nav-arrows">
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={() => shiftPeriod(-1)}
+              aria-label="Previous period"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={() => shiftPeriod(1)}
+              aria-label="Next period"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
           <button
             type="button"
-            className="btn-icon"
-            onClick={() => shiftPeriod(-1)}
-            aria-label="Previous period"
+            className="btn-primary-sm"
+            onClick={() => {
+              quickInputRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "center",
+              });
+              quickInputRef.current?.focus();
+            }}
           >
-            <ChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={() => shiftPeriod(1)}
-            aria-label="Next period"
-          >
-            <ChevronRight size={16} />
+            <Plus size={14} />
+            Add task
           </button>
         </div>
       </div>
 
-      <div className="calendar-layout" style={{ marginTop: 0 }}>
-        <div className="panel">
-          <div className="calendar-header">
+      {/* Main 2-Column Calendar Workspace (Left Rail + Right Schedule) */}
+      <div className="cal-shell">
+        {/* LEFT RAIL */}
+        <aside className="cal-rail">
+          {/* 1. Mini Month Calendar */}
+          <div className="panel mini-cal-card">
+            <div className="mini-cal-head">
+              <strong>{monthLabel}</strong>
+              <div style={{ display: "flex", gap: 2 }}>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  style={{ padding: 4 }}
+                  onClick={() => shiftMiniMonth(-1)}
+                  aria-label="Previous month"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  style={{ padding: 4 }}
+                  onClick={() => shiftMiniMonth(1)}
+                  aria-label="Next month"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+
+            <div className="mini-cal-weekdays">
+              {WEEKDAYS_MINI.map((w) => (
+                <span key={w}>{w}</span>
+              ))}
+            </div>
+
+            <div className="mini-cal-grid">
+              {cells.map((cell) => {
+                const count = (tasksByDate.get(cell.dateKey) || []).length;
+                const isToday = cell.dateKey === today;
+                const isSelected = cell.dateKey === selectedDate;
+                return (
+                  <button
+                    key={cell.dateKey}
+                    type="button"
+                    onClick={() => selectDateAndSyncMonth(cell.dateKey)}
+                    className={[
+                      "mini-cal-day",
+                      !cell.inMonth ? "is-outside" : "",
+                      isToday ? "is-today" : "",
+                      isSelected ? "is-selected" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    <span>{cell.day}</span>
+                    {count > 0 && <i className="mini-cal-dot" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Selected Date Panel + Synced Calendar Quick Add */}
+          <div className="panel cal-day-card">
+            <div className="panel-header" style={{ marginBottom: 10 }}>
+              <h2>
+                {formatShortDate(selectedDate) || selectedDate}
+                <span className="count-chip">{selectedTasks.length}</span>
+              </h2>
+              <span className="muted" style={{ fontSize: 11.5, fontFamily: "var(--font-mono)" }}>
+                {selectedDate}
+              </span>
+            </div>
+
+            <form className="cal-quick-form" onSubmit={handleAddForDay}>
+              <input
+                ref={quickInputRef}
+                className="input"
+                style={{ padding: "9px 11px", fontSize: 13 }}
+                value={quickTitle}
+                onChange={(e) => setQuickTitle(e.target.value)}
+                placeholder={`Add task for ${formatShortDate(selectedDate) || selectedDate}…`}
+                maxLength={280}
+                disabled={!defaultSpaceId || busy}
+              />
+
+              <div className="cal-quick-row">
+                <select
+                  className="select-pill"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={quickSpaceId || defaultSpaceId}
+                  onChange={(e) => setQuickSpaceId(e.target.value)}
+                  aria-label="Space or synced calendar"
+                >
+                  {spaces.map((s) => {
+                    const linked = accountBySpaceId.get(s.id);
+                    return (
+                      <option key={s.id} value={s.id}>
+                        {linked ? `${s.name} · ${linked.email}` : s.name}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="cal-quick-row">
+                <label className="cal-time-pill" title="Optional scheduled time">
+                  <Clock size={12} />
+                  <input
+                    type="time"
+                    value={quickTime}
+                    onChange={(e) => setQuickTime(e.target.value)}
+                  />
+                </label>
+
+                <select
+                  className="select-pill"
+                  value={quickPriority}
+                  onChange={(e) =>
+                    setQuickPriority(e.target.value as TaskPriority)
+                  }
+                  aria-label="Priority"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="critical">Critical</option>
+                </select>
+
+                <button
+                  type="submit"
+                  className="btn-primary-sm"
+                  style={{ padding: "7px 12px", marginLeft: "auto" }}
+                  disabled={!quickTitle.trim() || !defaultSpaceId || busy}
+                >
+                  <Plus size={13} />
+                  Add
+                </button>
+              </div>
+
+              {selectedQuickAccount && (
+                <div className="cal-sync-hint">
+                  <Link2 size={11} />
+                  <span>
+                    Syncs with{" "}
+                    <strong>{selectedQuickAccount.selectedCalendarName}</strong> (
+                    {selectedQuickAccount.email})
+                  </span>
+                </div>
+              )}
+            </form>
+
+            {/* Existing Tasks on Selected Date */}
+            <div className="cal-day-tasks">
+              {selectedTasks.length > 0 ? (
+                selectedTasks.map((t) => {
+                  const sp = spaces.find((s) => s.id === t.spaceId);
+                  return (
+                    <div
+                      key={t.id}
+                      className={`cal-day-item ${
+                        t.status === "completed" ? "is-done" : ""
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        className={`check-btn ${
+                          t.status === "completed" ? "checked" : ""
+                        }`}
+                        style={{ width: 18, height: 18 }}
+                        onClick={() => onToggleTask(t)}
+                        aria-label={
+                          t.status === "completed"
+                            ? "Reopen task"
+                            : "Complete task"
+                        }
+                      >
+                        {t.status === "completed" && <Check size={11} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="cal-day-item-body"
+                        onClick={() => onEditTask(t)}
+                      >
+                        <span className="cal-day-item-title">{t.title}</span>
+                        <span className="cal-day-item-sub">
+                          {t.scheduledTime ? formatTime12(t.scheduledTime) : "All day"}
+                          {sp ? ` · ${sp.name}` : ""}
+                          {t.syncSource === "google" ? " · Google" : ""}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="muted" style={{ fontSize: 12.5, padding: "6px 2px" }}>
+                  No tasks scheduled on this date yet. Add one above or click any
+                  time slot.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Spaces & Synced Calendars Checklist */}
+          <div className="panel cal-spaces-card">
+            <div className="panel-header" style={{ marginBottom: 10 }}>
+              <h2>Calendars & Spaces</h2>
+              <span className="count-chip">{spaces.length}</span>
+            </div>
+            <div className="cal-space-list">
+              {spaces.map((sp) => {
+                const isVisible = !hiddenSpaceIds[sp.id];
+                const linked = accountBySpaceId.get(sp.id);
+                const openCount = tasks.filter(
+                  (t) =>
+                    !t.archived &&
+                    t.spaceId === sp.id &&
+                    t.status !== "completed" &&
+                    Boolean(t.dueDate)
+                ).length;
+
+                return (
+                  <label key={sp.id} className="cal-space-row">
+                    <input
+                      type="checkbox"
+                      checked={isVisible}
+                      onChange={() => toggleSpaceVisibility(sp.id)}
+                    />
+                    <div className="cal-space-meta">
+                      <span className="cal-space-name">{sp.name}</span>
+                      {linked && (
+                        <span className="cal-space-email">{linked.email}</span>
+                      )}
+                    </div>
+                    <span className="count-chip">{openCount}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. Unscheduled Queue (if any) */}
+          {unscheduledOpen.length > 0 && (
+            <div className="panel">
+              <div className="panel-header" style={{ marginBottom: 10 }}>
+                <h2>
+                  Unscheduled
+                  <span className="count-chip">{unscheduledOpen.length}</span>
+                </h2>
+              </div>
+              <div className="task-list">
+                {unscheduledOpen.slice(0, 6).map((t) => (
+                  <div
+                    key={t.id}
+                    className="cal-day-item"
+                    style={{ justifyContent: "space-between" }}
+                  >
+                    <button
+                      type="button"
+                      className="cal-day-item-body"
+                      onClick={() => onEditTask(t)}
+                    >
+                      <span className="cal-day-item-title">{t.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: "4px 8px", fontSize: 11 }}
+                      onClick={() => onScheduleTask(t.id, selectedDate)}
+                    >
+                      + {formatShortDate(selectedDate) || selectedDate}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+
+        {/* RIGHT MAIN SCHEDULE PANEL */}
+        <section className="panel cal-main-panel">
+          <div className="cal-main-header">
             <h2>
               <CalendarIcon size={16} />
-              {mode === "day"
-                ? formatShortDate(selectedDate) || selectedDate
-                : monthLabel}
+              {headerRangeLabel}
             </h2>
+            <span className="muted" style={{ fontSize: 12 }}>
+              {mode === "week" || mode === "day"
+                ? "Click any time slot to schedule"
+                : `${selectedTasks.length} on ${formatShortDate(selectedDate) || selectedDate}`}
+            </span>
           </div>
+
+          {(mode === "week" || mode === "day") &&
+            renderTimeGrid(activeTimeGridDates)}
 
           {mode === "month" && (
             <>
               <div className="calendar-weekdays">
-                {WEEKDAYS.map((day) => (
+                {WEEKDAYS_SHORT.map((day) => (
                   <div className="calendar-weekday" key={day}>
                     {day}
                   </div>
@@ -228,7 +948,7 @@ export function CalendarView({
                     <button
                       type="button"
                       key={cell.dateKey}
-                      onClick={() => setSelectedDate(cell.dateKey)}
+                      onClick={() => selectDateAndSyncMonth(cell.dateKey)}
                       className={[
                         "calendar-cell",
                         !cell.inMonth ? "outside" : "",
@@ -240,19 +960,20 @@ export function CalendarView({
                     >
                       <span className="calendar-day-num">{cell.day}</span>
                       <div className="calendar-dots">
-                        {dayTasks.slice(0, 2).map((t) => (
+                        {dayTasks.slice(0, 3).map((t) => (
                           <span
                             key={t.id}
                             className={`calendar-mini-task ${
                               t.status === "completed" ? "done" : ""
                             } ${t.syncSource === "google" ? "is-google" : ""}`}
                           >
+                            {t.scheduledTime ? `${t.scheduledTime} ` : ""}
                             {t.title}
                           </span>
                         ))}
-                        {dayTasks.length > 2 && (
+                        {dayTasks.length > 3 && (
                           <span className="calendar-more">
-                            +{dayTasks.length - 2} more
+                            +{dayTasks.length - 3} more
                           </span>
                         )}
                       </div>
@@ -261,87 +982,6 @@ export function CalendarView({
                 })}
               </div>
             </>
-          )}
-
-          {mode === "week" && (
-            <div className="week-grid">
-              {weekDates.map((dk) => {
-                const dayTasks = tasksByDate.get(dk) || [];
-                const [y, m, d] = dk.split("-").map(Number);
-                const weekday = new Intl.DateTimeFormat("en-US", {
-                  weekday: "short",
-                }).format(new Date(y, m - 1, d));
-                return (
-                  <button
-                    type="button"
-                    key={dk}
-                    onClick={() => setSelectedDate(dk)}
-                    className={`calendar-cell ${dk === today ? "today" : ""} ${
-                      dk === selectedDate ? "selected" : ""
-                    }`}
-                    style={{ minHeight: 160 }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        width: "100%",
-                        alignItems: "center",
-                      }}
-                    >
-                      <span className="muted" style={{ fontSize: 11 }}>
-                        {weekday}
-                      </span>
-                      <span className="calendar-day-num">{d}</span>
-                    </div>
-                    <div className="calendar-dots">
-                      {dayTasks.slice(0, 4).map((t) => (
-                        <span
-                          key={t.id}
-                          className={`calendar-mini-task ${
-                            t.status === "completed" ? "done" : ""
-                          } ${t.syncSource === "google" ? "is-google" : ""}`}
-                        >
-                          {t.scheduledTime ? `${t.scheduledTime} ` : ""}
-                          {t.title}
-                        </span>
-                      ))}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {mode === "day" && (
-            <div>
-              {selectedTasks.length ? (
-                <div className="task-list">
-                  {selectedTasks
-                    .slice()
-                    .sort((a, b) =>
-                      (a.scheduledTime || "99:99").localeCompare(
-                        b.scheduledTime || "99:99"
-                      )
-                    )
-                    .map((t) => (
-                      <TaskRow
-                        key={t.id}
-                        task={t}
-                        space={spaces.find((s) => s.id === t.spaceId)}
-                        onToggle={onToggleTask}
-                        onEdit={onEditTask}
-                        onDelete={onDeleteTask}
-                      />
-                    ))}
-                </div>
-              ) : (
-                <div className="empty-state">
-                  <strong>Nothing scheduled for this day</strong>
-                  <span>Add or pull tasks from the panel on the right.</span>
-                </div>
-              )}
-            </div>
           )}
 
           {mode === "agenda" && (
@@ -353,7 +993,7 @@ export function CalendarView({
                       style={{
                         fontSize: 12,
                         fontWeight: 600,
-                        color: dk === today ? "var(--accent)" : "var(--muted)",
+                        color: dk === today ? "var(--accent-text)" : "var(--muted)",
                         marginBottom: 8,
                       }}
                     >
@@ -381,94 +1021,7 @@ export function CalendarView({
               )}
             </div>
           )}
-        </div>
-
-        {/* Right Day Panel */}
-        <div className="stack-col">
-          <div className="panel">
-            <div className="panel-header">
-              <h2>
-                {formatShortDate(selectedDate) || selectedDate}
-                <span className="count-chip">{selectedTasks.length}</span>
-              </h2>
-              <span className="muted" style={{ fontSize: 12 }}>
-                {selectedDate}
-              </span>
-            </div>
-
-            <form
-              className="quick-add-main"
-              onSubmit={handleAddForDay}
-              style={{ marginBottom: 14 }}
-            >
-              <input
-                value={quickTitle}
-                onChange={(e) => setQuickTitle(e.target.value)}
-                placeholder={`Schedule for ${formatShortDate(selectedDate) || selectedDate}…`}
-                maxLength={280}
-                disabled={!defaultSpaceId || busy}
-              />
-              <button
-                type="submit"
-                className="btn-primary-sm"
-                disabled={!quickTitle.trim() || !defaultSpaceId || busy}
-              >
-                <Plus size={14} />
-                Add
-              </button>
-            </form>
-
-            {selectedTasks.length ? (
-              <div className="task-list">
-                {selectedTasks.map((t) => (
-                  <TaskRow
-                    key={t.id}
-                    task={t}
-                    space={spaces.find((s) => s.id === t.spaceId)}
-                    onToggle={onToggleTask}
-                    onEdit={onEditTask}
-                    onDelete={onDeleteTask}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="empty-state">
-                <strong>No tasks scheduled</strong>
-                <span>Add a task above or pull one from unscheduled below.</span>
-              </div>
-            )}
-          </div>
-
-          {unscheduledOpen.length > 0 && (
-            <div className="panel">
-              <div className="panel-header">
-                <h2>
-                  Unscheduled queue
-                  <span className="count-chip">{unscheduledOpen.length}</span>
-                </h2>
-              </div>
-              <div className="task-list">
-                {unscheduledOpen.slice(0, 6).map((t) => (
-                  <div className="task-row" key={t.id}>
-                    <div className="task-main" onClick={() => onEditTask(t)}>
-                      <span className="task-title">{t.title}</span>
-                      <span className="task-subline">
-                        {spaces.find((s) => s.id === t.spaceId)?.name || "Space"}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => onScheduleTask(t.id, selectedDate)}
-                    >
-                      Schedule
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        </section>
       </div>
     </div>
   );
