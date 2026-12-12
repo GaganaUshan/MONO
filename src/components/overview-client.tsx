@@ -124,6 +124,7 @@ export function OverviewClient() {
 
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [photoURL, setPhotoURL] = useState<string | null>(null);
   const [preferences, setPreferences] =
     useState<UserPreferences>(DEFAULT_PREFERENCES);
 
@@ -266,6 +267,13 @@ export function OverviewClient() {
       base,
       (snap) => {
         const data = snap.data();
+        if (typeof data?.photoURL === "string" && data.photoURL) {
+          setPhotoURL(data.photoURL);
+        } else if (data && "photoURL" in data) {
+          setPhotoURL(null);
+        } else if (user.photoURL) {
+          setPhotoURL(user.photoURL);
+        }
         if (data?.preferences) {
           const prefs = {
             ...DEFAULT_PREFERENCES,
@@ -1128,10 +1136,19 @@ export function OverviewClient() {
         <div className="sidebar-footer">
           {!sidebarCollapsed && (
             <div className="user-pill">
-              <div className="user-avatar">{userInitial}</div>
+              <div className="user-avatar">
+                {photoURL ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={photoURL} alt={user.displayName || "Profile"} />
+                ) : (
+                  userInitial
+                )}
+              </div>
               <div className="user-meta">
                 <div className="user-name">{user.displayName || "MONO User"}</div>
-                <div className="user-email">{user.email}</div>
+                <div className="user-email">
+                  {preferences.tagline?.trim() || user.email}
+                </div>
               </div>
             </div>
           )}
@@ -1606,6 +1623,8 @@ export function OverviewClient() {
         {activeView === "inbox" && (
           <NotesInboxView
             user={user}
+            photoURL={photoURL}
+            penName={preferences.penName}
             accentColor={preferences.accentColor || "#d7ff5f"}
             spaces={spaces}
             inboxTasks={inboxTasks}
@@ -1737,8 +1756,10 @@ export function OverviewClient() {
         {activeView === "settings" && (
           <SettingsView
             user={user}
+            photoURL={photoURL}
             spaces={spaces}
             preferences={preferences}
+            onPhotoChange={setPhotoURL}
             onUpdateProfile={async (name) => {
               await updateProfile(user, { displayName: name });
               await setDoc(

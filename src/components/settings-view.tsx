@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   EmailAuthProvider,
   reauthenticateWithCredential,
   updatePassword,
+  updateProfile,
   type User,
 } from "firebase/auth";
 import {
@@ -12,6 +13,7 @@ import {
   Bell,
   BellRing,
   Calendar,
+  Camera,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -26,6 +28,7 @@ import {
   Sliders,
   Star,
   Sun,
+  Trash2,
   Unlink,
   User as UserIcon,
   X,
@@ -55,9 +58,11 @@ import {
 
 interface SettingsViewProps {
   user: User;
+  photoURL?: string | null;
   spaces: Space[];
   preferences: UserPreferences;
   onUpdateProfile: (displayName: string) => Promise<void>;
+  onPhotoChange?: (url: string | null) => void;
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   onPasswordReset: () => Promise<void>;
   onAfterCalendarSync: (msg: string) => void;
@@ -81,15 +86,22 @@ const TIMEZONES = [
 
 export function SettingsView({
   user,
+  photoURL,
   spaces,
   preferences,
   onUpdateProfile,
+  onPhotoChange,
   onUpdatePreferences,
   onPasswordReset,
   onAfterCalendarSync,
   onGoogleStatusUpdate,
 }: SettingsViewProps) {
   const [displayName, setDisplayName] = useState(user.displayName || "");
+  const [penName, setPenName] = useState(preferences.penName || "");
+  const [tagline, setTagline] = useState(preferences.tagline || "");
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
@@ -217,9 +229,68 @@ export function SettingsView({
     setProfileMsg("");
     try {
       await onUpdateProfile(displayName.trim());
+      await onUpdatePreferences({
+        penName: penName.trim(),
+        tagline: tagline.trim(),
+      });
       setProfileMsg("Profile updated.");
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleAvatarUpload = async (file: File) => {
+    setAvatarError("");
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarError("Please choose an image smaller than 5 MB.");
+      return;
+    }
+    setAvatarBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/profile/avatar", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = (await res.json()) as { photoURL?: string; error?: string };
+      if (!res.ok || !data.photoURL) {
+        throw new Error(data.error || "Could not upload profile photo.");
+      }
+      await updateProfile(user, { photoURL: data.photoURL }).catch(() => null);
+      onPhotoChange?.(data.photoURL);
+      setProfileMsg("Profile photo updated.");
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error ? err.message : "Could not upload profile photo."
+      );
+    } finally {
+      setAvatarBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleAvatarRemove = async () => {
+    setAvatarError("");
+    setAvatarBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/profile/avatar", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Could not remove profile photo.");
+      await updateProfile(user, { photoURL: "" }).catch(() => null);
+      onPhotoChange?.(null);
+      setProfileMsg("Profile photo removed.");
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error ? err.message : "Could not remove profile photo."
+      );
+    } finally {
+      setAvatarBusy(false);
     }
   };
 
@@ -473,6 +544,69 @@ export function SettingsView({
           </div>
 
           <form onSubmit={handleSaveProfile} style={{ display: "grid", gap: 12 }}>
+            {/* Profile Avatar Upload (Cloudinary) */}
+            <div className="profile-avatar-row">
+              <div className="profile-avatar-circle">
+                {photoURL ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={photoURL} alt={user.displayName || "Profile photo"} />
+                ) : (
+                  <span>
+                    {(user.displayName || user.email || "M")[0].toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: "grid", gap: 5, flex: 1, minWidth: 0 }}>
+                <strong style={{ fontSize: 13.5 }}>Profile photo</strong>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  Shown in your sidebar and optionally on poem & note Share Cards.
+                </span>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 2 }}>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleAvatarUpload(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: "6px 11px", fontSize: 12 }}
+                    disabled={avatarBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Camera size={13} />
+                    {avatarBusy
+                      ? "Uploading…"
+                      : photoURL
+                        ? "Change photo"
+                        : "Upload photo"}
+                  </button>
+                  {photoURL && (
+                    <button
+                      type="button"
+                      className="btn-danger-sm"
+                      style={{ padding: "6px 10px", fontSize: 12 }}
+                      disabled={avatarBusy}
+                      onClick={handleAvatarRemove}
+                    >
+                      <Trash2 size={13} />
+                      Remove
+                    </button>
+                  )}
+                </div>
+                {avatarError && (
+                  <span style={{ fontSize: 12, color: "var(--danger)" }}>
+                    {avatarError}
+                  </span>
+                )}
+              </div>
+            </div>
+
             <div className="field" style={{ margin: 0 }}>
               <label htmlFor="settings-name">Display name</label>
               <input
@@ -482,6 +616,30 @@ export function SettingsView({
                 maxLength={80}
                 required
               />
+            </div>
+
+            <div className="drawer-grid-2">
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="settings-pen-name">Pen name (optional)</label>
+                <input
+                  id="settings-pen-name"
+                  value={penName}
+                  onChange={(e) => setPenName(e.target.value)}
+                  placeholder="Used on Share Cards"
+                  maxLength={60}
+                />
+              </div>
+
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="settings-tagline">Role / Tagline (optional)</label>
+                <input
+                  id="settings-tagline"
+                  value={tagline}
+                  onChange={(e) => setTagline(e.target.value)}
+                  placeholder="e.g. Writer & Designer"
+                  maxLength={80}
+                />
+              </div>
             </div>
 
             <div className="field" style={{ margin: 0 }}>

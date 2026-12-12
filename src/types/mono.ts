@@ -107,6 +107,8 @@ export interface UserPreferences {
   dailyDigestEnabled?: boolean;
   timezone: string;
   syncCompletedToGoogle?: boolean;
+  penName?: string;
+  tagline?: string;
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 

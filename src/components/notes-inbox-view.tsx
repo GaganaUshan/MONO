@@ -24,6 +24,8 @@ import { TaskRow } from "./task-row";
 
 interface NotesInboxViewProps {
   user: User;
+  photoURL?: string | null;
+  penName?: string;
   accentColor: string;
   spaces: Space[];
   inboxTasks: Task[];
@@ -56,6 +58,8 @@ const FONTS: Array<{ id: NoteFont; label: string }> = [
 
 export function NotesInboxView({
   user,
+  photoURL,
+  penName,
   accentColor,
   spaces,
   inboxTasks,
@@ -716,7 +720,13 @@ export function NotesInboxView({
       {shareNote && (
         <NoteShareModal
           note={shareNote}
-          authorName={user.displayName || user.email?.split("@")[0] || "MONO"}
+          authorName={
+            penName?.trim() ||
+            user.displayName ||
+            user.email?.split("@")[0] ||
+            "MONO"
+          }
+          authorPhotoUrl={photoURL}
           accentColor={accentColor}
           onClose={() => setShareNote(null)}
         />

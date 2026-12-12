@@ -7,6 +7,7 @@ import { Note, NoteFont, NoteVibe } from "@/types/mono";
 interface NoteShareModalProps {
   note: Note;
   authorName: string;
+  authorPhotoUrl?: string | null;
   accentColor: string;
   onClose: () => void;
 }
@@ -101,6 +102,7 @@ function wrapLines(
 export function NoteShareModal({
   note,
   authorName,
+  authorPhotoUrl,
   accentColor,
   onClose,
 }: NoteShareModalProps) {
@@ -179,7 +181,20 @@ export function NoteShareModal({
   const [excerpt, setExcerpt] = useState(note.content);
   const [copied, setCopied] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [avatarImg, setAvatarImg] = useState<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!authorPhotoUrl) {
+      setAvatarImg(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => setAvatarImg(img);
+    img.onerror = () => setAvatarImg(null);
+    img.src = authorPhotoUrl;
+  }, [authorPhotoUrl]);
 
   const activeTheme = themes.find((t) => t.id === themeId) || themes[0];
 
@@ -321,9 +336,27 @@ export function NoteShareModal({
         day: "numeric",
         year: "numeric",
       }).format(note.updatedAt ? new Date(note.updatedAt) : new Date());
+      let textStartX = padX;
+      if (avatarImg) {
+        const avSize = 44;
+        const avX = padX;
+        const avY = footerY + 6 - avSize / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(avX + avSize / 2, avY + avSize / 2, avSize / 2, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        ctx.drawImage(avatarImg, avX, avY, avSize, avSize);
+        ctx.restore();
+        textStartX = padX + avSize + 14;
+      }
       ctx.fillStyle = activeTheme.muted;
       ctx.font = `500 24px Inter, -apple-system, sans-serif`;
-      ctx.fillText(`${authorName || "MONO Writer"}  ·  ${dateStr}`, padX, footerY + 6);
+      ctx.fillText(
+        `${authorName || "MONO Writer"}  ·  ${dateStr}`,
+        textStartX,
+        footerY + 6
+      );
     }
 
     ctx.fillStyle = activeTheme.text;
@@ -331,7 +364,7 @@ export function NoteShareModal({
     const brandText = "M. MONO";
     const brandW = ctx.measureText(brandText).width;
     ctx.fillText(brandText, w - padX - brandW, footerY + 6);
-  }, [activeTheme, authorName, dimensions, excerpt, font, note.title, note.updatedAt, note.vibe, ratio, showAuthor, themeId]);
+  }, [activeTheme, authorName, avatarImg, dimensions, excerpt, font, note.title, note.updatedAt, note.vibe, ratio, showAuthor, themeId]);
 
   const toPngBlob = (): Promise<Blob | null> =>
     new Promise((resolve) => {
