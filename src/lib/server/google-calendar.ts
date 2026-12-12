@@ -1077,14 +1077,24 @@ async function syncSingleAccount(params: {
         nextSyncToken = eventsResult.nextSyncToken;
       }
 
-      const itemsToProcess: GoogleEvent[] = [...eventsResult.items];
-      // If incremental syncToken returned no delta, also do a lightweight refresh of active events
-      // so any previously skipped time/Meet/UNTIL updates reconcile immediately.
-      if (integration.syncToken && itemsToProcess.length === 0) {
+      const seenIds = new Set<string>();
+      const itemsToProcess: GoogleEvent[] = [];
+      for (const ev of eventsResult.items) {
+        if (!seenIds.has(ev.id)) {
+          seenIds.add(ev.id);
+          itemsToProcess.push(ev);
+        }
+      }
+      // Also reconcile active events from the last 30 days so any missing or newly split
+      // recurring meetings (e.g. "This and following events") are guaranteed to appear.
+      if (integration.syncToken) {
         const fullResult = await fetchAllEvents(null);
         if (fullResult.ok) {
-          if (fullResult.items.length) {
-            itemsToProcess.push(...fullResult.items);
+          for (const ev of fullResult.items) {
+            if (!seenIds.has(ev.id)) {
+              seenIds.add(ev.id);
+              itemsToProcess.push(ev);
+            }
           }
           if (fullResult.nextSyncToken) {
             nextSyncToken = fullResult.nextSyncToken;

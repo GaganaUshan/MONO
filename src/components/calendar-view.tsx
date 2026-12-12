@@ -212,7 +212,11 @@ export function CalendarView({
         );
       }
 
-      if (!t.recurrence || t.recurrence === "none" || t.status === "completed") {
+      if (
+        !t.recurrence ||
+        t.recurrence === "none" ||
+        (t.status === "completed" && t.syncSource !== "google")
+      ) {
         continue;
       }
       const [sy, sm, sd] = t.dueDate.split("-").map(Number);
@@ -247,16 +251,19 @@ export function CalendarView({
         if (matches) {
           const ov = t.recurrenceOverrides?.[dk];
           if (ov?.cancelled) continue;
+          const projectedStatus =
+            t.syncSource === "google" && t.status === "completed" && dk >= today
+              ? "scheduled"
+              : t.status;
           addEntry(
             dk,
-            ov
-              ? {
-                  ...t,
-                  scheduledTime:
-                    ov.time !== undefined ? ov.time : t.scheduledTime,
-                  title: ov.title || t.title,
-                }
-              : t
+            {
+              ...t,
+              status: projectedStatus,
+              scheduledTime:
+                ov && ov.time !== undefined ? ov.time : t.scheduledTime,
+              title: ov?.title || t.title,
+            }
           );
         }
       }
