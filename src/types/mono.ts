@@ -109,6 +109,7 @@ export interface UserPreferences {
   syncCompletedToGoogle?: boolean;
   penName?: string;
   tagline?: string;
+  onboardingCompleted?: boolean;
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 

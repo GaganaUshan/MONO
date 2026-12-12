@@ -82,6 +82,7 @@ import { InsightsView } from "./insights-view";
 import { LoadingScreen } from "./loading-screen";
 import { MonoLogo } from "./mono-logo";
 import { NotesInboxView } from "./notes-inbox-view";
+import { OnboardingModal } from "./onboarding-modal";
 import { ReportsView } from "./reports-view";
 import { SettingsView } from "./settings-view";
 import { SpacesView } from "./spaces-view";
@@ -125,6 +126,8 @@ export function OverviewClient() {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [photoURL, setPhotoURL] = useState<string | null>(null);
+  const [userDocLoaded, setUserDocLoaded] = useState(false);
+  const [tasksLoaded, setTasksLoaded] = useState(false);
   const [preferences, setPreferences] =
     useState<UserPreferences>(DEFAULT_PREFERENCES);
 
@@ -287,9 +290,10 @@ export function OverviewClient() {
           setPreferences(prefs);
           setQuickPriority(prefs.defaultPriority || "medium");
         }
+        setUserDocLoaded(true);
       },
       () => {
-        // Non-fatal if user doc hasn't been created yet
+        setUserDocLoaded(true);
       }
     );
 
@@ -389,8 +393,12 @@ export function OverviewClient() {
           } satisfies Task;
         });
         setTasks(next);
+        setTasksLoaded(true);
       },
-      (err) => setDataError(formatFirebaseError(err))
+      (err) => {
+        setDataError(formatFirebaseError(err));
+        setTasksLoaded(true);
+      }
     );
 
     return () => {
@@ -1910,6 +1918,58 @@ export function OverviewClient() {
           </div>
         </div>
       )}
+
+      {/* First-Time Welcome Onboarding (only for brand-new accounts) */}
+      {userDocLoaded &&
+        tasksLoaded &&
+        preferences.onboardingCompleted !== true &&
+        tasks.length === 0 && (
+          <OnboardingModal
+            displayName={user.displayName || ""}
+            preferences={preferences}
+            googleConfigured={Boolean(googleStatus?.configured)}
+            onUpdateProfile={async (name) => {
+              await updateProfile(user, { displayName: name });
+              await setDoc(
+                doc(db, "users", user.uid),
+                { displayName: name, updatedAt: serverTimestamp() },
+                { merge: true }
+              );
+            }}
+            onUpdatePreferences={updatePreferences}
+            onConnectGoogle={async () => {
+              try {
+                const token = await user.getIdToken();
+                const res = await fetch("/api/integrations/google/connect", {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({}),
+                });
+                const data = (await res.json()) as {
+                  url?: string;
+                  error?: string;
+                };
+                if (!res.ok || !data.url) {
+                  throw new Error(data.error || "Could not start Google OAuth.");
+                }
+                window.location.assign(data.url);
+              } catch (err) {
+                showToast(
+                  "error",
+                  err instanceof Error
+                    ? err.message
+                    : "Could not connect Google Calendar."
+                );
+              }
+            }}
+            onComplete={async () => {
+              await updatePreferences({ onboardingCompleted: true });
+            }}
+          />
+        )}
 
       <TaskDrawer
         task={editingTask}
