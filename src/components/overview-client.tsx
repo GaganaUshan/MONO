@@ -1187,20 +1187,31 @@ export function OverviewClient() {
         </div>
       </aside>
 
-      {/* Mobile Topbar — Clean Native App Header */}
+      {/* Mobile Topbar — Clean Native App Header with Sidebar Drawer Trigger */}
       <header className="mobile-topbar no-print">
         <div className="mobile-topbar-row">
-          <button
-            type="button"
-            className="brand-row"
-            style={{ background: "transparent", border: 0, padding: 0 }}
-            onClick={() => setActiveView("overview")}
-          >
-            <MonoLogo size={30} />
-            <span className="brand" style={{ fontSize: 19 }}>
-              MONO
-            </span>
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <button
+              type="button"
+              className="mobile-icon-btn"
+              onClick={() => setMobileMoreOpen(true)}
+              aria-label="Open sidebar menu"
+              title="Open sidebar"
+            >
+              <Menu size={19} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              className="brand-row"
+              style={{ background: "transparent", border: 0, padding: 0 }}
+              onClick={() => setActiveView("overview")}
+            >
+              <MonoLogo size={28} />
+              <span className="brand" style={{ fontSize: 18 }}>
+                MONO
+              </span>
+            </button>
+          </div>
 
           <div className="mobile-topbar-actions">
             <button
@@ -1856,22 +1867,117 @@ export function OverviewClient() {
         </button>
       </nav>
 
-      {/* Mobile "More" Bottom Sheet */}
+      {/* Mobile Slide-Out Left Sidebar Drawer */}
       {mobileMoreOpen && (
         <div
-          className="mobile-sheet-backdrop no-print"
+          className="mobile-drawer-backdrop no-print"
           role="dialog"
           aria-modal="true"
-          aria-label="More navigation"
+          aria-label="MONO Sidebar"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileMoreOpen(false);
           }}
         >
-          <div className="mobile-sheet">
-            <div className="mobile-sheet-handle" />
-            <div className="mobile-sheet-head">
-              <div className="user-pill" style={{ flex: 1, border: 0, padding: 0, background: "transparent" }}>
-                <div className="user-avatar" style={{ width: 38, height: 38, borderRadius: 999 }}>
+          <aside className="mobile-sidebar-drawer">
+            <div className="sidebar-header">
+              <div className="brand-row">
+                <MonoLogo size={32} />
+                <span className="brand" style={{ fontSize: 20 }}>
+                  MONO
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="Close sidebar"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="sidebar-scroll">
+              <nav className="sidebar-nav" aria-label="Sidebar navigation">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const badge = navCounts[item.id];
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`nav-item ${activeView === item.id ? "active" : ""}`}
+                      onClick={() => {
+                        setActiveView(item.id);
+                        setMobileMoreOpen(false);
+                      }}
+                    >
+                      <span className="nav-item-left">
+                        <Icon size={17} className="nav-icon" />
+                        <span className="nav-item-label">{item.label}</span>
+                      </span>
+                      {typeof badge === "number" && badge > 0 && (
+                        <span className="nav-badge">{badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="sidebar-section-label">
+                <span>Spaces</span>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  style={{ padding: 3 }}
+                  onClick={() => {
+                    setActiveView("spaces");
+                    setMobileMoreOpen(false);
+                  }}
+                  aria-label="Manage spaces"
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+
+              <div className="sidebar-spaces">
+                {spaces.map((space) => {
+                  const count = activeTasks.filter(
+                    (t) => t.spaceId === space.id && t.status !== "completed"
+                  ).length;
+                  const isSelected =
+                    activeView === "spaces" && selectedSpaceId === space.id;
+                  return (
+                    <button
+                      key={space.id}
+                      type="button"
+                      className={`nav-item ${isSelected ? "active" : ""}`}
+                      onClick={() => {
+                        setSelectedSpaceId(space.id);
+                        setActiveView("spaces");
+                        setMobileMoreOpen(false);
+                      }}
+                    >
+                      <span className="nav-item-left">
+                        <span
+                          className="space-dot"
+                          style={{
+                            background: isSelected
+                              ? "var(--accent)"
+                              : "var(--muted)",
+                          }}
+                        />
+                        <span className="nav-item-label">{space.name}</span>
+                      </span>
+                      <span className="nav-badge">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="sidebar-footer">
+              <div className="user-pill">
+                <div className="user-avatar">
                   {photoURL ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={photoURL} alt={user.displayName || "Profile"} />
@@ -1886,96 +1992,39 @@ export function OverviewClient() {
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                className="btn-icon"
-                onClick={() => setMobileMoreOpen(false)}
-                aria-label="Close menu"
-              >
-                <X size={18} />
-              </button>
-            </div>
 
-            <div className="mobile-sheet-grid">
-              {MOBILE_MORE_VIEWS.map((navId) => {
-                const item = NAV_ITEMS.find((i) => i.id === navId);
-                if (!item) return null;
-                const Icon = item.icon;
-                const isActive = activeView === item.id;
-                const badge = navCounts[item.id];
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`mobile-sheet-tile ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      setActiveView(item.id);
-                      setMobileMoreOpen(false);
-                    }}
-                  >
-                    <Icon size={21} strokeWidth={1.85} />
-                    <span>{item.label}</span>
-                    {typeof badge === "number" && badge > 0 && (
-                      <span className="count-chip">{badge}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {spaces.length > 0 && (
-              <div className="mobile-sheet-spaces">
-                <span className="mobile-sheet-label">Spaces</span>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  {spaces.map((sp) => (
-                    <button
-                      key={sp.id}
-                      type="button"
-                      className="btn-secondary"
-                      style={{ padding: "7px 12px", fontSize: 12.5, borderRadius: 999 }}
-                      onClick={() => {
-                        setSelectedSpaceId(sp.id);
-                        setActiveView("spaces");
-                        setMobileMoreOpen(false);
-                      }}
-                    >
-                      <span
-                        className="space-dot"
-                        style={{ background: "var(--accent)" }}
-                      />
-                      {sp.name}
-                    </button>
-                  ))}
-                </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="nav-item"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setShowGuideModal(true);
+                  }}
+                >
+                  <span className="nav-item-left">
+                    <HelpCircle size={15} />
+                    <span>Guide</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-item"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleSignOut();
+                  }}
+                >
+                  <span className="nav-item-left">
+                    <LogOut size={15} />
+                    <span>Sign out</span>
+                  </span>
+                </button>
               </div>
-            )}
-
-            <div className="mobile-sheet-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  setMobileMoreOpen(false);
-                  setShowGuideModal(true);
-                }}
-              >
-                <HelpCircle size={15} />
-                Quick Guide
-              </button>
-              <button
-                type="button"
-                className="btn-danger-sm"
-                onClick={() => {
-                  setMobileMoreOpen(false);
-                  handleSignOut();
-                }}
-              >
-                <LogOut size={15} />
-                Sign out
-              </button>
             </div>
-          </div>
+          </aside>
         </div>
       )}
 
