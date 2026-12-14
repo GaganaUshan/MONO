@@ -108,6 +108,13 @@ export function CalendarView({
 }: CalendarViewProps) {
   const today = todayKey();
   const [mode, setMode] = useState<CalMode>("week");
+
+  // Default to Daily view on phones so the schedule fits cleanly without horizontal scroll
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setMode("day");
+    }
+  }, []);
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };

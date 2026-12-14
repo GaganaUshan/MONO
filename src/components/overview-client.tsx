@@ -32,11 +32,13 @@ import {
   CheckCircle2,
   Feather,
   FolderKanban,
+  HelpCircle,
   Inbox,
   LayoutDashboard,
   ListTodo,
   LogOut,
   MailCheck,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -115,7 +117,13 @@ const MOBILE_PRIMARY_NAV: NavView[] = [
   "overview",
   "tasks",
   "calendar",
+  "inbox",
+];
+
+const MOBILE_MORE_VIEWS: NavView[] = [
   "spaces",
+  "insights",
+  "reports",
   "settings",
 ];
 
@@ -131,6 +139,7 @@ export function OverviewClient() {
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [forceOnboarding, setForceOnboarding] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [preferences, setPreferences] =
     useState<UserPreferences>(DEFAULT_PREFERENCES);
 
@@ -1178,78 +1187,78 @@ export function OverviewClient() {
         </div>
       </aside>
 
-      {/* Mobile Topbar */}
+      {/* Mobile Topbar — Clean Native App Header */}
       <header className="mobile-topbar no-print">
         <div className="mobile-topbar-row">
-          <div className="brand-row">
-            <MonoLogo size={34} />
-            <span className="brand">MONO</span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button
+            type="button"
+            className="brand-row"
+            style={{ background: "transparent", border: 0, padding: 0 }}
+            onClick={() => setActiveView("overview")}
+          >
+            <MonoLogo size={30} />
+            <span className="brand" style={{ fontSize: 19 }}>
+              MONO
+            </span>
+          </button>
+
+          <div className="mobile-topbar-actions">
             <button
               type="button"
-              className={`sync-pill-btn ${
+              className={`mobile-icon-btn ${
                 pendingSyncCount > 0 ? "needs-sync" : ""
-              } ${googleStatus?.connected ? "is-connected" : ""}`}
-              style={{ padding: "6px 10px", fontSize: 12 }}
+              }`}
               onClick={() => handleQuickCalendarSync()}
               disabled={syncingCalendar}
+              aria-label="Sync Google Calendar"
               title={
                 googleStatus?.connected
                   ? pendingSyncCount > 0
-                    ? `${pendingSyncCount} change(s) need sync with Google Calendar`
-                    : "Google Calendar synced — tap to sync now"
+                    ? `${pendingSyncCount} change(s) need sync`
+                    : "Calendar synced — tap to sync"
                   : "Connect Google Calendar"
               }
             >
+              <RefreshCw
+                size={18}
+                strokeWidth={1.9}
+                className={syncingCalendar ? "spin" : ""}
+              />
               {googleStatus?.connected && (
                 <span
-                  className={`sync-status-dot ${
+                  className={`mobile-sync-indicator ${
                     pendingSyncCount > 0 ? "pulse" : ""
                   }`}
                 />
               )}
-              <RefreshCw
-                size={13}
-                className={syncingCalendar ? "spin" : ""}
-              />
-              {syncingCalendar
-                ? "Syncing"
-                : !googleStatus?.connected
-                  ? "Calendar"
-                  : pendingSyncCount > 0
-                    ? `Sync (${pendingSyncCount})`
-                    : "Synced"}
             </button>
+
             <button
               type="button"
-              className="btn-secondary"
-              style={{ padding: "6px 10px", fontSize: 12 }}
-              onClick={handleSignOut}
+              className="mobile-icon-btn"
+              onClick={() => setShowGuideModal(true)}
+              aria-label="Open MONO Quick Guide"
+              title="Quick Guide"
             >
-              <LogOut size={13} />
-              Sign out
+              <HelpCircle size={19} strokeWidth={1.85} />
+            </button>
+
+            <button
+              type="button"
+              className="mobile-avatar-btn"
+              onClick={() => setActiveView("settings")}
+              aria-label="Profile and Settings"
+              title="Profile & Settings"
+            >
+              {photoURL ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={photoURL} alt={user.displayName || "Profile"} />
+              ) : (
+                <span>{userInitial}</span>
+              )}
             </button>
           </div>
         </div>
-        <nav className="mobile-nav-scroll" aria-label="Mobile secondary navigation">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`mobile-nav-pill ${
-                  activeView === item.id ? "active" : ""
-                }`}
-                onClick={() => setActiveView(item.id)}
-              >
-                <Icon size={13} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
       </header>
 
       {/* Main Content */}
@@ -1797,25 +1806,178 @@ export function OverviewClient() {
         )}
       </section>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Floating Glass Bottom Dock */}
       <nav className="mobile-bottom-nav no-print" aria-label="Primary mobile navigation">
-        {NAV_ITEMS.filter((i) => MOBILE_PRIMARY_NAV.includes(i.id)).map((item) => {
+        {MOBILE_PRIMARY_NAV.map((navId) => {
+          const item = NAV_ITEMS.find((i) => i.id === navId);
+          if (!item) return null;
           const Icon = item.icon;
+          const isActive = activeView === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              className={`mobile-bottom-btn ${
-                activeView === item.id ? "active" : ""
-              }`}
-              onClick={() => setActiveView(item.id)}
+              className={`mobile-bottom-btn ${isActive ? "active" : ""}`}
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setActiveView(item.id);
+              }}
             >
-              <Icon size={17} />
+              <span className="mobile-bottom-icon">
+                <Icon size={20} strokeWidth={isActive ? 2.3 : 1.75} />
+              </span>
               <span>{item.label}</span>
             </button>
           );
         })}
+
+        <button
+          type="button"
+          className={`mobile-bottom-btn ${
+            mobileMoreOpen || MOBILE_MORE_VIEWS.includes(activeView)
+              ? "active"
+              : ""
+          }`}
+          onClick={() => setMobileMoreOpen((o) => !o)}
+          aria-expanded={mobileMoreOpen}
+          aria-label="More navigation"
+        >
+          <span className="mobile-bottom-icon">
+            <Menu
+              size={20}
+              strokeWidth={
+                mobileMoreOpen || MOBILE_MORE_VIEWS.includes(activeView)
+                  ? 2.3
+                  : 1.75
+              }
+            />
+          </span>
+          <span>More</span>
+        </button>
       </nav>
+
+      {/* Mobile "More" Bottom Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="mobile-sheet-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="More navigation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileMoreOpen(false);
+          }}
+        >
+          <div className="mobile-sheet">
+            <div className="mobile-sheet-handle" />
+            <div className="mobile-sheet-head">
+              <div className="user-pill" style={{ flex: 1, border: 0, padding: 0, background: "transparent" }}>
+                <div className="user-avatar" style={{ width: 38, height: 38, borderRadius: 999 }}>
+                  {photoURL ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={photoURL} alt={user.displayName || "Profile"} />
+                  ) : (
+                    userInitial
+                  )}
+                </div>
+                <div className="user-meta">
+                  <div className="user-name">{user.displayName || "MONO User"}</div>
+                  <div className="user-email">
+                    {preferences.tagline?.trim() || user.email}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="Close menu"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="mobile-sheet-grid">
+              {MOBILE_MORE_VIEWS.map((navId) => {
+                const item = NAV_ITEMS.find((i) => i.id === navId);
+                if (!item) return null;
+                const Icon = item.icon;
+                const isActive = activeView === item.id;
+                const badge = navCounts[item.id];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`mobile-sheet-tile ${isActive ? "active" : ""}`}
+                    onClick={() => {
+                      setActiveView(item.id);
+                      setMobileMoreOpen(false);
+                    }}
+                  >
+                    <Icon size={21} strokeWidth={1.85} />
+                    <span>{item.label}</span>
+                    {typeof badge === "number" && badge > 0 && (
+                      <span className="count-chip">{badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {spaces.length > 0 && (
+              <div className="mobile-sheet-spaces">
+                <span className="mobile-sheet-label">Spaces</span>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {spaces.map((sp) => (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: "7px 12px", fontSize: 12.5, borderRadius: 999 }}
+                      onClick={() => {
+                        setSelectedSpaceId(sp.id);
+                        setActiveView("spaces");
+                        setMobileMoreOpen(false);
+                      }}
+                    >
+                      <span
+                        className="space-dot"
+                        style={{ background: "var(--accent)" }}
+                      />
+                      {sp.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="mobile-sheet-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setShowGuideModal(true);
+                }}
+              >
+                <HelpCircle size={15} />
+                Quick Guide
+              </button>
+              <button
+                type="button"
+                className="btn-danger-sm"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  handleSignOut();
+                }}
+              >
+                <LogOut size={15} />
+                Sign out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Incomplete / Overdue Task Check-In Popup */}
       {showOverduePopup && overdueTasks.length > 0 && (
