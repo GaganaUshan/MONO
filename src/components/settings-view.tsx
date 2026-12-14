@@ -12,11 +12,13 @@ import {
   AlertCircle,
   Bell,
   BellRing,
+  BookOpen,
   Calendar,
   Camera,
   CheckCircle2,
   Eye,
   EyeOff,
+  HelpCircle,
   KeyRound,
   Link2,
   Lock,
@@ -26,6 +28,7 @@ import {
   RotateCcw,
   Send,
   Sliders,
+  Sparkles,
   Star,
   Sun,
   Trash2,
@@ -67,6 +70,8 @@ interface SettingsViewProps {
   onPasswordReset: () => Promise<void>;
   onAfterCalendarSync: (msg: string) => void;
   onGoogleStatusUpdate?: (status: GoogleIntegrationStatus) => void;
+  onOpenGuide?: () => void;
+  onReplayOnboarding?: () => void;
 }
 
 const TIMEZONES = [
@@ -95,6 +100,8 @@ export function SettingsView({
   onPasswordReset,
   onAfterCalendarSync,
   onGoogleStatusUpdate,
+  onOpenGuide,
+  onReplayOnboarding,
 }: SettingsViewProps) {
   const [displayName, setDisplayName] = useState(user.displayName || "");
   const [penName, setPenName] = useState(preferences.penName || "");
@@ -1438,6 +1445,42 @@ export function SettingsView({
             <span>{googleError || googleStatus?.lastError}</span>
           </div>
         )}
+      </div>
+
+      {/* Help, Quick Guide & Welcome Setup */}
+      <div className="panel">
+        <div className="panel-header">
+          <h2>
+            <HelpCircle size={16} />
+            Guide & Support
+          </h2>
+        </div>
+        <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>
+          Need a refresher on how MONO works, Google Calendar sync, Share Cards, or
+          mobile setup? Open the interactive guide or replay the welcome wizard anytime.
+        </p>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {onOpenGuide && (
+            <button
+              type="button"
+              className="btn-primary-sm"
+              onClick={onOpenGuide}
+            >
+              <BookOpen size={14} />
+              Open MONO Quick Guide
+            </button>
+          )}
+          {onReplayOnboarding && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onReplayOnboarding}
+            >
+              <Sparkles size={14} />
+              Replay Welcome Setup
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

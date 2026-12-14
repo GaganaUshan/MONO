@@ -78,6 +78,7 @@ import {
   taskInputSchema,
 } from "@/types/mono";
 import { CalendarView } from "./calendar-view";
+import { GuideModal } from "./guide-modal";
 import { InsightsView } from "./insights-view";
 import { LoadingScreen } from "./loading-screen";
 import { MonoLogo } from "./mono-logo";
@@ -128,6 +129,8 @@ export function OverviewClient() {
   const [photoURL, setPhotoURL] = useState<string | null>(null);
   const [userDocLoaded, setUserDocLoaded] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
+  const [forceOnboarding, setForceOnboarding] = useState(false);
   const [preferences, setPreferences] =
     useState<UserPreferences>(DEFAULT_PREFERENCES);
 
@@ -1788,6 +1791,8 @@ export function OverviewClient() {
               showToast("success", msg);
             }}
             onGoogleStatusUpdate={setGoogleStatus}
+            onOpenGuide={() => setShowGuideModal(true)}
+            onReplayOnboarding={() => setForceOnboarding(true)}
           />
         )}
       </section>
@@ -1919,11 +1924,12 @@ export function OverviewClient() {
         </div>
       )}
 
-      {/* First-Time Welcome Onboarding (only for brand-new accounts) */}
-      {userDocLoaded &&
-        tasksLoaded &&
-        preferences.onboardingCompleted !== true &&
-        tasks.length === 0 && (
+      {/* First-Time Welcome Onboarding (or replayed from Settings) */}
+      {(forceOnboarding ||
+        (userDocLoaded &&
+          tasksLoaded &&
+          preferences.onboardingCompleted !== true &&
+          tasks.length === 0)) && (
           <OnboardingModal
             displayName={user.displayName || ""}
             preferences={preferences}
@@ -1966,10 +1972,19 @@ export function OverviewClient() {
               }
             }}
             onComplete={async () => {
+              setForceOnboarding(false);
               await updatePreferences({ onboardingCompleted: true });
             }}
           />
         )}
+
+      {/* MONO Quick Guide Modal */}
+      {showGuideModal && (
+        <GuideModal
+          onClose={() => setShowGuideModal(false)}
+          onReplayOnboarding={() => setForceOnboarding(true)}
+        />
+      )}
 
       <TaskDrawer
         task={editingTask}
