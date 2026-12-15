@@ -32,70 +32,77 @@ export async function synthesizeGeminiSpeech(params: {
   persona: "girl" | "boy" | "neutral";
   timeoutMs?: number;
 }): Promise<{ wavBuffer: Buffer; mimeType: string } | null> {
-  const { apiKey, text, persona, timeoutMs = 5500 } = params;
+  const { apiKey, text, persona, timeoutMs = 9500 } = params;
   const voiceName = VOICE_BY_PERSONA[persona];
   const toneHint =
     persona === "girl"
-      ? "Speak briskly in a youthful, warm, friendly, lightly playful young woman's voice:"
+      ? "Read aloud in a consistent, sweet, youthful young woman's voice:"
       : persona === "boy"
-        ? "Speak briskly in a smooth, confident, warm, youthful young man's voice:"
-        : "Speak briskly, calmly, and naturally:";
+        ? "Read aloud in a consistent, smooth, warm young man's voice:"
+        : "Read aloud in a consistent, calm, natural voice:";
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `${toneHint} ${text}` }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName,
+  const runOnce = async (): Promise<{ wavBuffer: Buffer; mimeType: string } | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: `${toneHint} "${text}"` }] }],
+            generationConfig: {
+              temperature: 0.25,
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName,
+                  },
                 },
               },
             },
-          },
-        }),
-      }
-    );
+          }),
+        }
+      );
 
-    if (!res.ok) return null;
+      if (!res.ok) return null;
 
-    const json = (await res.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            inlineData?: { mimeType?: string; data?: string };
-          }>;
-        };
-      }>;
-    };
+      const json = (await res.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { mimeType?: string; data?: string };
+            }>;
+          };
+        }>;
+      };
 
-    const inline = json.candidates?.[0]?.content?.parts?.find(
-      (p) => p.inlineData?.data
-    )?.inlineData;
-    if (!inline?.data) return null;
+      const inline = json.candidates?.[0]?.content?.parts?.find(
+        (p) => p.inlineData?.data
+      )?.inlineData;
+      if (!inline?.data) return null;
 
-    const rawBytes = Buffer.from(inline.data, "base64");
-    const mime = (inline.mimeType || "").toLowerCase();
-    const isPcm = mime.includes("l16") || mime.includes("pcm") || !mime.includes("wav");
-    return {
-      wavBuffer: isPcm ? pcm16ToWav(rawBytes, 24000, 1) : rawBytes,
-      mimeType: isPcm ? "audio/wav" : inline.mimeType || "audio/wav",
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+      const rawBytes = Buffer.from(inline.data, "base64");
+      const mime = (inline.mimeType || "").toLowerCase();
+      const isPcm = mime.includes("l16") || mime.includes("pcm") || !mime.includes("wav");
+      return {
+        wavBuffer: isPcm ? pcm16ToWav(rawBytes, 24000, 1) : rawBytes,
+        mimeType: isPcm ? "audio/wav" : inline.mimeType || "audio/wav",
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const first = await runOnce();
+  if (first) return first;
+  // Single quick retry on transient Gemini TTS hiccup so voice stays consistent
+  return runOnce();
 }

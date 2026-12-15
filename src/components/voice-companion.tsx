@@ -361,11 +361,11 @@ export function VoiceCompanion({
         return;
       }
 
-      // 4. Fetch Studio Neural Voice (Gemini Leda / Fenrir / Zephyr)
+      // 4. Fetch Studio Neural Voice (Gemini Leda / Fenrir / Zephyr) — consistent voice every turn
       try {
         const token = await user.getIdToken();
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 6500);
+        const timeoutId = setTimeout(() => controller.abort(), 11000);
         const res = await fetch("/api/ai/speak", {
           method: "POST",
           headers: {
@@ -716,7 +716,6 @@ export function VoiceCompanion({
               setMessages((prev) => [...prev, greetMsg]);
               if (autoSpeak) {
                 speakText(greetMsg.id, greeting, {
-                  forceInstant: true,
                   onDone: () => {
                     startActiveMic();
                   },
