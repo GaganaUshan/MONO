@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyFirebaseIdToken } from "@/lib/server/firebase-admin";
+import { synthesizeGeminiSpeech } from "@/lib/server/gemini-tts";
 
 const requestSchema = z.object({
   message: z.string().trim().min(1).max(1200),
@@ -18,6 +19,7 @@ const requestSchema = z.object({
   userName: z.string().max(80).default("friend"),
   todayDate: z.string().max(20).default(""),
   timezone: z.string().max(60).default("UTC"),
+  withAudio: z.boolean().default(false),
   context: z
     .object({
       spaces: z
@@ -171,7 +173,7 @@ Otherwise set "suggestedTask" to null.`;
             contents,
             generationConfig: {
               temperature: 0.8,
-              maxOutputTokens: 280,
+              maxOutputTokens: 180,
               responseMimeType: "application/json",
             },
           }),
@@ -253,7 +255,22 @@ Otherwise set "suggestedTask" to null.`;
       // Fallback: use raw text directly if model returned plain text
     }
 
-    return NextResponse.json({ reply, suggestedTask });
+    // When voice mode is active, synthesize Gemini Neural TTS in the same server round-trip
+    // to eliminate an extra HTTP + JWT hop!
+    let audioBase64: string | null = null;
+    if (body.withAudio && reply) {
+      const tts = await synthesizeGeminiSpeech({
+        apiKey,
+        text: reply,
+        persona: body.persona,
+        timeoutMs: 5200,
+      });
+      if (tts) {
+        audioBase64 = tts.wavBuffer.toString("base64");
+      }
+    }
+
+    return NextResponse.json({ reply, suggestedTask, audioBase64 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "AI chat failed.";
     const status =
