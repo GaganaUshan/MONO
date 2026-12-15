@@ -92,6 +92,7 @@ import { SpacesView } from "./spaces-view";
 import { TaskDrawer } from "./task-drawer";
 import { TaskRow } from "./task-row";
 import { TasksTab, TasksView } from "./tasks-view";
+import { VoiceCompanion } from "./voice-companion";
 
 interface ToastState {
   type: "success" | "error";
@@ -2220,6 +2221,38 @@ export function OverviewClient() {
         <GuideModal
           onClose={() => setShowGuideModal(false)}
           onReplayOnboarding={() => setForceOnboarding(true)}
+        />
+      )}
+
+      {/* AI Voice Companion */}
+      {preferences.aiCompanionEnabled !== false && (
+        <VoiceCompanion
+          user={user}
+          preferences={preferences}
+          tasks={tasks}
+          spaces={spaces}
+          defaultSpaceId={quickSpaceId}
+          onAddTask={async ({
+            title,
+            spaceId,
+            priority,
+            dueDate,
+            scheduledTime,
+          }) => {
+            try {
+              await createTask({
+                title,
+                spaceId,
+                priority,
+                dueDate,
+                scheduledTime: scheduledTime ?? null,
+              });
+              showToast("success", `Added "${title}".`);
+            } catch (err) {
+              showToast("error", formatFirebaseError(err));
+            }
+          }}
+          onUpdatePreferences={updatePreferences}
         />
       )}
 

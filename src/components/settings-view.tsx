@@ -106,6 +106,9 @@ export function SettingsView({
   const [displayName, setDisplayName] = useState(user.displayName || "");
   const [penName, setPenName] = useState(preferences.penName || "");
   const [tagline, setTagline] = useState(preferences.tagline || "");
+  const [companionNameInput, setCompanionNameInput] = useState(
+    preferences.aiCompanionName || ""
+  );
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1445,6 +1448,114 @@ export function SettingsView({
             <span>{googleError || googleStatus?.lastError}</span>
           </div>
         )}
+      </div>
+
+      {/* AI Voice Companion Settings */}
+      <div className="panel">
+        <div className="panel-header">
+          <h2>
+            <Sparkles size={16} />
+            AI Voice Companion
+          </h2>
+          <span className="count-chip">
+            {preferences.aiCompanionEnabled !== false ? "Active" : "Off"}
+          </span>
+        </div>
+
+        <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>
+          Talk or chat with your personal MONO companion. Switch between a warm girl
+          voice, chill boy voice, or calm minimalist assistant anytime.
+        </p>
+
+        <div style={{ display: "grid", gap: 12 }}>
+          <label className="toggle-row">
+            <span>Show floating voice companion</span>
+            <input
+              type="checkbox"
+              checked={preferences.aiCompanionEnabled !== false}
+              onChange={(e) =>
+                onUpdatePreferences({ aiCompanionEnabled: e.target.checked })
+              }
+            />
+          </label>
+
+          <div>
+            <span
+              style={{
+                display: "block",
+                fontSize: 12,
+                color: "var(--text-soft)",
+                marginBottom: 8,
+              }}
+            >
+              Voice &amp; Personality
+            </span>
+            <div className="segmented" style={{ width: "100%", flexWrap: "wrap" }}>
+              {(
+                [
+                  { id: "girl", label: "Girl (Warm & Sweet)" },
+                  { id: "boy", label: "Boy (Chill & Sweet)" },
+                  { id: "neutral", label: "Calm Minimalist" },
+                ] as const
+              ).map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={
+                    (preferences.aiCompanionVoice || "girl") === v.id
+                      ? "active"
+                      : ""
+                  }
+                  onClick={() => onUpdatePreferences({ aiCompanionVoice: v.id })}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field" style={{ margin: 0 }}>
+            <label htmlFor="ai-companion-name">Companion name (optional)</label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                id="ai-companion-name"
+                value={companionNameInput}
+                onChange={(e) => setCompanionNameInput(e.target.value)}
+                placeholder={
+                  (preferences.aiCompanionVoice || "girl") === "girl"
+                    ? "Mina"
+                    : preferences.aiCompanionVoice === "boy"
+                      ? "Leo"
+                      : "Mono"
+                }
+                maxLength={40}
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() =>
+                  onUpdatePreferences({
+                    aiCompanionName: companionNameInput.trim(),
+                  })
+                }
+              >
+                Save
+              </button>
+            </div>
+          </div>
+
+          <label className="toggle-row">
+            <span>Auto-speak replies aloud</span>
+            <input
+              type="checkbox"
+              checked={preferences.aiAutoSpeak !== false}
+              onChange={(e) =>
+                onUpdatePreferences({ aiAutoSpeak: e.target.checked })
+              }
+            />
+          </label>
+        </div>
       </div>
 
       {/* Help, Quick Guide & Welcome Setup */}

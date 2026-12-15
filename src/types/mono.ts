@@ -110,6 +110,10 @@ export interface UserPreferences {
   penName?: string;
   tagline?: string;
   onboardingCompleted?: boolean;
+  aiCompanionEnabled?: boolean;
+  aiCompanionVoice?: "girl" | "boy" | "neutral";
+  aiCompanionName?: string;
+  aiAutoSpeak?: boolean;
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 
