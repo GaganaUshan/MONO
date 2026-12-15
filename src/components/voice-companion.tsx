@@ -7,6 +7,8 @@ import {
   Ear,
   Mic,
   MicOff,
+  Pause,
+  Play,
   Plus,
   Send,
   Sparkles,
@@ -181,17 +183,29 @@ export function VoiceCompanion({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<"idle" | "active" | "paused">("idle");
   const [wakeActive, setWakeActive] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [speechSupported, setSpeechSupported] = useState(false);
 
+  const voiceModeRef = useRef<"idle" | "active" | "paused">("idle");
+  const openRef = useRef(false);
+  const startActiveMicRef = useRef<() => void>(() => {});
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const wakeRecRef = useRef<BrowserSpeechRecognition | null>(null);
   const noiseStreamRef = useRef<MediaStream | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    voiceModeRef.current = voiceMode;
+  }, [voiceMode]);
+
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
   useEffect(() => {
     setSpeechSupported(Boolean(getSpeechRecognitionCtor()));
@@ -410,8 +424,22 @@ export function VoiceCompanion({
         };
         setMessages((prev) => [...prev, assistantMsg]);
 
+        const continueAfter = () => {
+          if (voiceModeRef.current === "active" && openRef.current) {
+            setTimeout(() => {
+              if (voiceModeRef.current === "active" && openRef.current) {
+                startActiveMicRef.current();
+              }
+            }, 260);
+          }
+        };
+
         if (autoSpeak) {
-          speakText(assistantMsg.id, assistantMsg.text);
+          speakText(assistantMsg.id, assistantMsg.text, {
+            onDone: continueAfter,
+          });
+        } else {
+          continueAfter();
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -476,8 +504,21 @@ export function VoiceCompanion({
 
     rec.onend = () => {
       setListening(false);
-      if (finalTranscript.trim()) {
-        sendMessage(finalTranscript);
+      const spoken = finalTranscript.trim();
+      if (spoken) {
+        if (/^(?:stop|pause|bye|goodbye|that'?s all|never\s*mind)[.!]?$/i.test(spoken)) {
+          setVoiceMode("idle");
+          setInput("");
+          return;
+        }
+        sendMessage(spoken);
+      } else if (voiceModeRef.current === "active" && openRef.current) {
+        // Silence timeout while in active continuous conversation -> keep listening
+        setTimeout(() => {
+          if (voiceModeRef.current === "active" && openRef.current) {
+            startActiveMicRef.current();
+          }
+        }, 350);
       }
     };
 
@@ -490,12 +531,43 @@ export function VoiceCompanion({
     }
   }, [ensureMicPermission, sendMessage, stopSpeaking]);
 
+  useEffect(() => {
+    startActiveMicRef.current = startActiveMic;
+  }, [startActiveMic]);
+
+  const handlePauseConversation = () => {
+    stopSpeaking();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    setListening(false);
+    setVoiceMode("paused");
+  };
+
+  const handleResumeConversation = () => {
+    setVoiceMode("active");
+    startActiveMic();
+  };
+
+  const handleStopConversation = () => {
+    stopSpeaking();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    setListening(false);
+    setVoiceMode("idle");
+  };
+
   const handleToggleMic = () => {
     if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
+      handlePauseConversation();
       return;
     }
+    setVoiceMode("active");
     startActiveMic();
   };
 
@@ -541,6 +613,7 @@ export function VoiceCompanion({
             }
             setWakeActive(false);
             setOpen(true);
+            setVoiceMode("active");
 
             // Check if the user spoke a follow-up request right after "Hey / Hey Mino ..."
             const afterWake = transcript
@@ -683,7 +756,7 @@ export function VoiceCompanion({
           className="ai-panel-backdrop no-print"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              stopSpeaking();
+              handleStopConversation();
               setOpen(false);
             }
           }}
@@ -768,7 +841,7 @@ export function VoiceCompanion({
                   type="button"
                   className="btn-icon"
                   onClick={() => {
-                    stopSpeaking();
+                    handleStopConversation();
                     setOpen(false);
                   }}
                   aria-label="Close companion"
@@ -887,6 +960,65 @@ export function VoiceCompanion({
                 </div>
               )}
             </div>
+
+            {/* Live Continuous Conversation Control Bar (Pause / Resume / Stop) */}
+            {voiceMode !== "idle" && (
+              <div className="ai-voice-bar">
+                <div className="ai-voice-bar-status">
+                  <span
+                    className={`ai-voice-live-dot ${
+                      voiceMode === "paused" ? "is-paused" : ""
+                    }`}
+                  />
+                  <span>
+                    {voiceMode === "paused"
+                      ? "Voice paused"
+                      : listening
+                        ? "Live voice · Listening…"
+                        : thinking
+                          ? "Live voice · Thinking…"
+                          : speakingId
+                            ? "Live voice · Speaking…"
+                            : "Live voice · Ready"}
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {voiceMode === "active" ? (
+                    <button
+                      type="button"
+                      className="ai-voice-ctrl-btn"
+                      onClick={handlePauseConversation}
+                      title="Pause voice conversation"
+                      aria-label="Pause voice conversation"
+                    >
+                      <Pause size={13} />
+                      <span>Pause</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ai-voice-ctrl-btn is-resume"
+                      onClick={handleResumeConversation}
+                      title="Resume voice conversation"
+                      aria-label="Resume voice conversation"
+                    >
+                      <Play size={13} />
+                      <span>Resume</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ai-voice-ctrl-btn is-stop"
+                    onClick={handleStopConversation}
+                    title="Stop voice conversation"
+                    aria-label="Stop voice conversation"
+                  >
+                    <Square size={12} />
+                    <span>Stop</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Voice + Text Input Footer */}
             <form className="ai-composer" onSubmit={handleSubmit}>

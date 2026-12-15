@@ -4310,6 +4310,64 @@ a:focus-visible {
   background: var(--bg-elevated);
 }
 
+.ai-voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--accent-border);
+  background: var(--accent-dim);
+}
+
+.ai-voice-bar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ai-voice-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: syncDotPulse 1.3s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.ai-voice-live-dot.is-paused {
+  background: var(--warn);
+  animation: none;
+}
+
+.ai-voice-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ai-voice-ctrl-btn.is-resume {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.ai-voice-ctrl-btn.is-stop {
+  border-color: rgba(255, 107, 107, 0.45);
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
 .ai-composer input {
   flex: 1;
   min-width: 0;
