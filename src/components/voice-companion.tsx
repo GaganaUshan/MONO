@@ -11,7 +11,6 @@ import {
   Play,
   Plus,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -19,6 +18,50 @@ import {
 } from "lucide-react";
 import { isTaskOverdue, todayKey } from "@/lib/date-utils";
 import { Space, Task, TaskPriority, UserPreferences } from "@/types/mono";
+
+function MinoFaceIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 100 100"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      style={{ display: "block", flexShrink: 0 }}
+    >
+      {/* D-shaped friendly mascot outline */}
+      <path
+        d="M 46 13 H 92 Q 94.5 13 94.5 15.5 V 84.5 Q 94.5 87 92 87 H 46 A 37 37 0 0 1 46 13 Z"
+        stroke="currentColor"
+        strokeWidth="6.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      {/* Left glossy eye (transparent highlight cutout via evenodd) */}
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+        d="M 22.5 42.5 A 10.5 10.5 0 1 0 43.5 42.5 A 10.5 10.5 0 1 0 22.5 42.5 Z M 28.8 40.3 A 5.8 5.8 0 1 0 40.4 40.3 A 5.8 5.8 0 1 0 28.8 40.3 Z"
+      />
+      {/* Right glossy eye (transparent highlight cutout via evenodd) */}
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+        d="M 59.5 42.5 A 10.5 10.5 0 1 0 80.5 42.5 A 10.5 10.5 0 1 0 59.5 42.5 Z M 65.8 40.3 A 5.8 5.8 0 1 0 77.4 40.3 A 5.8 5.8 0 1 0 65.8 40.3 Z"
+      />
+      {/* Happy D-shaped smile with thick curved lower lip */}
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+        d="M 35 61.5 H 67.5 C 65 78.5 37.5 78.5 35 61.5 Z M 40.5 64.5 H 62 C 59.5 71 43 71 40.5 64.5 Z"
+      />
+    </svg>
+  );
+}
 
 interface SuggestedTask {
   title: string;
@@ -942,7 +985,7 @@ export function VoiceCompanion({
               : `Talk to ${companionName}`
           }
         >
-          <Sparkles size={19} strokeWidth={2.2} />
+          <MinoFaceIcon size={22} />
           <span className="ai-fab-label">{companionName}</span>
           {wakeActive && (
             <span className="ai-wake-dot" title='Listening for "Hey Mino"' />
@@ -978,7 +1021,7 @@ export function VoiceCompanion({
                         : ""
                   }`}
                 >
-                  <Sparkles size={15} />
+                  <MinoFaceIcon size={19} />
                 </div>
                 <div>
                   <strong
@@ -1056,7 +1099,7 @@ export function VoiceCompanion({
               {messages.length === 0 ? (
                 <div className="ai-welcome">
                   <div className="ai-welcome-orb">
-                    <Sparkles size={22} />
+                    <MinoFaceIcon size={28} />
                   </div>
                   <strong>
                     Hey {firstName}! I&apos;m {companionName}.
