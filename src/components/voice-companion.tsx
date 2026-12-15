@@ -730,18 +730,26 @@ export function VoiceCompanion({
 
     rec.onresult = (event) => {
       let combined = "";
+      let lastIsFinal = false;
       for (let i = 0; i < event.results.length; i++) {
         combined += event.results[i]?.[0]?.transcript || "";
+        if (i === event.results.length - 1) {
+          lastIsFinal = Boolean(event.results[i]?.isFinal);
+        }
       }
       finalTranscript = combined.trim();
       setInput(finalTranscript);
 
-      // Once you stop speaking for 1.5s, submit immediately instead of waiting for Chrome's slow timeout
+      // Submit rapidly after you finish speaking (~450ms on final, ~750ms on pause)
+      // so total gap from your last word to Mino's voice stays right around ~1.2s
       if (endSpeechTimerRef.current) clearTimeout(endSpeechTimerRef.current);
       if (finalTranscript) {
-        endSpeechTimerRef.current = setTimeout(() => {
-          finalizeAndSend();
-        }, 1500);
+        endSpeechTimerRef.current = setTimeout(
+          () => {
+            finalizeAndSend();
+          },
+          lastIsFinal ? 450 : 750
+        );
       }
     };
 

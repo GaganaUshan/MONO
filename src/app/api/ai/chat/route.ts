@@ -178,7 +178,7 @@ Otherwise set "suggestedTask" to null.`;
             contents,
             generationConfig: {
               temperature: 0.8,
-              maxOutputTokens: 180,
+              maxOutputTokens: 120,
               responseMimeType: "application/json",
             },
           }),

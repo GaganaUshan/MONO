@@ -26,7 +26,7 @@ export async function synthesizeElevenLabsSpeech(params: {
 
   try {
     const res = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`,
+      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_64&optimize_streaming_latency=3`,
       {
         method: "POST",
         headers: {
