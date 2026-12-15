@@ -113,6 +113,7 @@ export interface UserPreferences {
   aiCompanionEnabled?: boolean;
   aiCompanionVoice?: "girl" | "boy" | "neutral";
   aiCompanionName?: string;
+  aiUserNickname?: string;
   aiAutoSpeak?: boolean;
   aiWakeWordEnabled?: boolean;
   aiVoiceSpeed?: "fast" | "natural";

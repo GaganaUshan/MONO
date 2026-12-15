@@ -224,13 +224,16 @@ export function VoiceCompanion({
   onAddTask,
   onUpdatePreferences,
 }: VoiceCompanionProps) {
-  // Mino has one signature voice & personality across MONO
+  // Mino has one signature brand, voice & personality across MONO
   const persona = "girl" as const;
-  const companionName = preferences.aiCompanionName?.trim() || "Mino";
+  const companionName = "Mino";
   const autoSpeak = preferences.aiAutoSpeak !== false;
   const wakeWordEnabled = Boolean(preferences.aiWakeWordEnabled);
   const voiceSpeed = preferences.aiVoiceSpeed || "natural";
-  const firstName = (user.displayName || "there").trim().split(" ")[0] || "there";
+  const firstName =
+    preferences.aiUserNickname?.trim() ||
+    (user.displayName || "there").trim().split(" ")[0] ||
+    "there";
 
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -602,7 +605,7 @@ export function VoiceCompanion({
             })),
             persona,
             companionName,
-            userName: user.displayName || "friend",
+            userName: firstName,
             todayDate: todayKey(),
             timezone: preferences.timezone || "UTC",
             withAudio: autoSpeak && voiceSpeed !== "fast",
@@ -660,6 +663,7 @@ export function VoiceCompanion({
     [
       autoSpeak,
       companionName,
+      firstName,
       messages,
       persona,
       preferences.timezone,

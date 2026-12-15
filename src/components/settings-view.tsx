@@ -106,9 +106,10 @@ export function SettingsView({
   const [displayName, setDisplayName] = useState(user.displayName || "");
   const [penName, setPenName] = useState(preferences.penName || "");
   const [tagline, setTagline] = useState(preferences.tagline || "");
-  const [companionNameInput, setCompanionNameInput] = useState(
-    preferences.aiCompanionName || ""
+  const [nicknameInput, setNicknameInput] = useState(
+    preferences.aiUserNickname || ""
   );
+  const [nicknameSaved, setNicknameSaved] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1480,25 +1481,34 @@ export function SettingsView({
           </label>
 
           <div className="field" style={{ margin: 0 }}>
-            <label htmlFor="ai-companion-name">Companion name (optional)</label>
+            <label htmlFor="ai-user-nickname">
+              What should Mino call you? (optional)
+            </label>
             <div style={{ display: "flex", gap: 8 }}>
               <input
-                id="ai-companion-name"
-                value={companionNameInput}
-                onChange={(e) => setCompanionNameInput(e.target.value)}
-                placeholder="Mino"
+                id="ai-user-nickname"
+                value={nicknameInput}
+                onChange={(e) => {
+                  setNicknameInput(e.target.value);
+                  setNicknameSaved(false);
+                }}
+                placeholder={
+                  (user.displayName || "").trim().split(" ")[0] ||
+                  "e.g. your nickname"
+                }
                 maxLength={40}
               />
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() =>
-                  onUpdatePreferences({
-                    aiCompanionName: companionNameInput.trim(),
-                  })
-                }
+                onClick={async () => {
+                  await onUpdatePreferences({
+                    aiUserNickname: nicknameInput.trim(),
+                  });
+                  setNicknameSaved(true);
+                }}
               >
-                Save
+                {nicknameSaved ? "Saved ✓" : "Save"}
               </button>
             </div>
           </div>

@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
 
     const body = requestSchema.parse(await req.json());
     const personaPrompt = buildPersonaInstructions(
-      body.companionName || "Mino",
+      "Mino",
       body.userName || "friend"
     );
 
@@ -119,7 +119,7 @@ export async function POST(req: NextRequest) {
     const systemInstruction = `${personaPrompt}
 
 ORIGIN & CREATOR (only mention if the user asks who created you/MONO or why MONO was made):
-- Creator: Gagana created both MONO and you (${body.companionName || "Mino"}).${
+- Creator: Gagana created both MONO and you (Mino).${
       talkingToCreator
         ? " Since you are talking to Gagana right now, playfully acknowledge that he created you."
         : " If asked who created you or MONO, warmly say that Gagana created you."
