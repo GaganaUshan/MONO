@@ -150,7 +150,11 @@ Otherwise set "suggestedTask" to null.`;
       { role: "user", parts: [{ text: body.message }] },
     ];
 
-    const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+    const models = [
+      "gemini-3.1-flash-lite",
+      "gemini-3.5-flash",
+      "gemini-flash-latest",
+    ];
     let rawText = "";
     let lastError = "Could not reach Gemini API.";
 
@@ -167,7 +171,7 @@ Otherwise set "suggestedTask" to null.`;
             contents,
             generationConfig: {
               temperature: 0.85,
-              maxOutputTokens: 350,
+              maxOutputTokens: 700,
               responseMimeType: "application/json",
             },
           }),
