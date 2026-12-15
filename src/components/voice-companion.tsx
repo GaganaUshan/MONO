@@ -171,15 +171,6 @@ function base64ToWavBlob(b64: string): Blob {
   return new Blob([bytes], { type: "audio/wav" });
 }
 
-function getSilenceNudge(
-  persona: "girl" | "boy" | "neutral",
-  firstName: string
-): string {
-  if (persona === "girl") return `Still there, ${firstName}? I'm listening!`;
-  if (persona === "boy") return `Hey ${firstName}, still there? Go ahead, I'm listening.`;
-  return `I'm still listening, ${firstName}.`;
-}
-
 export function VoiceCompanion({
   user,
   preferences,
@@ -210,9 +201,7 @@ export function VoiceCompanion({
   const voiceModeRef = useRef<"idle" | "active" | "paused">("idle");
   const openRef = useRef(false);
   const micGrantedRef = useRef(false);
-  const nudgedThisTurnRef = useRef(false);
   const endSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const silenceNudgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startActiveMicRef = useRef<() => void>(() => {});
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -226,10 +215,6 @@ export function VoiceCompanion({
     if (endSpeechTimerRef.current) {
       clearTimeout(endSpeechTimerRef.current);
       endSpeechTimerRef.current = null;
-    }
-    if (silenceNudgeTimerRef.current) {
-      clearTimeout(silenceNudgeTimerRef.current);
-      silenceNudgeTimerRef.current = null;
     }
   }, []);
 
@@ -281,40 +266,6 @@ export function VoiceCompanion({
       return false;
     }
   }, []);
-
-  // Pre-warm the short silence nudge clip in memory so if the user is quiet for 1.5s,
-  // Mino responds in < 0.1s with the real Studio Human Voice!
-  useEffect(() => {
-    if (!open || !autoSpeak || voiceSpeed === "fast") return;
-    const nudgeText = getSilenceNudge(persona, firstName);
-    const cacheKey = `${persona}::${nudgeText}`;
-    if (ttsCacheRef.current.has(cacheKey)) return;
-
-    let cancelled = false;
-    user
-      .getIdToken()
-      .then((token) =>
-        fetch("/api/ai/speak", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ text: nudgeText, persona }),
-        })
-      )
-      .then((res) => (res.ok ? res.blob() : null))
-      .then((blob) => {
-        if (!cancelled && blob) {
-          ttsCacheRef.current.set(cacheKey, blob);
-        }
-      })
-      .catch(() => null);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, autoSpeak, voiceSpeed, persona, firstName, user]);
 
   const releaseNoiseStream = useCallback(() => {
     if (noiseStreamRef.current) {
@@ -503,7 +454,7 @@ export function VoiceCompanion({
             userName: user.displayName || "friend",
             todayDate: todayKey(),
             timezone: preferences.timezone || "UTC",
-            withAudio: autoSpeak && voiceSpeed !== "fast",
+            withAudio: false,
             context: taskContext,
           }),
         });
@@ -519,7 +470,6 @@ export function VoiceCompanion({
           throw new Error(data.error || "Could not get a reply right now.");
         }
 
-        nudgedThisTurnRef.current = false;
         const assistantMsg: ChatMessage = {
           id: `a_${Date.now()}`,
           role: "assistant",
@@ -527,6 +477,7 @@ export function VoiceCompanion({
           suggestedTask: data.suggestedTask || null,
         };
         setMessages((prev) => [...prev, assistantMsg]);
+        setThinking(false);
 
         const continueAfter = () => {
           if (voiceModeRef.current === "active" && openRef.current) {
@@ -617,52 +568,7 @@ export function VoiceCompanion({
       }
     };
 
-    // If user stays silent for 1.5s in live conversation mode, play instant (<0.1s) cached voice nudge once!
-    if (voiceModeRef.current === "active" && !nudgedThisTurnRef.current) {
-      silenceNudgeTimerRef.current = setTimeout(() => {
-        if (
-          !finalTranscript.trim() &&
-          !submitted &&
-          voiceModeRef.current === "active" &&
-          openRef.current
-        ) {
-          nudgedThisTurnRef.current = true;
-          submitted = true;
-          clearMicTimers();
-          try {
-            rec.stop();
-          } catch {
-            // ignore
-          }
-          setListening(false);
-          const nudgeText = getSilenceNudge(persona, firstName);
-          const nudgeMsg: ChatMessage = {
-            id: `n_${Date.now()}`,
-            role: "assistant",
-            text: nudgeText,
-          };
-          setMessages((prev) => [...prev, nudgeMsg]);
-          if (autoSpeak) {
-            speakText(nudgeMsg.id, nudgeText, {
-              forceInstant: true,
-              onDone: () => {
-                if (voiceModeRef.current === "active" && openRef.current) {
-                  startActiveMicRef.current();
-                }
-              },
-            });
-          } else if (voiceModeRef.current === "active" && openRef.current) {
-            startActiveMicRef.current();
-          }
-        }
-      }, 1500);
-    }
-
     rec.onresult = (event) => {
-      if (silenceNudgeTimerRef.current) {
-        clearTimeout(silenceNudgeTimerRef.current);
-        silenceNudgeTimerRef.current = null;
-      }
       let combined = "";
       for (let i = 0; i < event.results.length; i++) {
         combined += event.results[i]?.[0]?.transcript || "";
@@ -670,12 +576,12 @@ export function VoiceCompanion({
       finalTranscript = combined.trim();
       setInput(finalTranscript);
 
-      // Cut off 1.1s after user stops speaking instead of waiting 3-4s for Chrome's slow default timeout
+      // Once you stop speaking for 1.5s, submit immediately instead of waiting for Chrome's slow timeout
       if (endSpeechTimerRef.current) clearTimeout(endSpeechTimerRef.current);
       if (finalTranscript) {
         endSpeechTimerRef.current = setTimeout(() => {
           finalizeAndSend();
-        }, 1100);
+        }, 1500);
       }
     };
 
@@ -704,16 +610,7 @@ export function VoiceCompanion({
       clearMicTimers();
       setListening(false);
     }
-  }, [
-    autoSpeak,
-    clearMicTimers,
-    ensureMicPermission,
-    firstName,
-    persona,
-    sendMessage,
-    speakText,
-    stopSpeaking,
-  ]);
+  }, [clearMicTimers, ensureMicPermission, sendMessage, stopSpeaking]);
 
   useEffect(() => {
     startActiveMicRef.current = startActiveMic;
@@ -732,7 +629,6 @@ export function VoiceCompanion({
   };
 
   const handleResumeConversation = () => {
-    nudgedThisTurnRef.current = false;
     setVoiceMode("active");
     startActiveMic();
   };
