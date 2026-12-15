@@ -150,29 +150,14 @@ function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null
 }
 
 function pickWakeGreeting(
-  persona: "girl" | "boy" | "neutral",
+  _persona: "girl" | "boy" | "neutral",
   firstName: string
 ): string {
-  const girlLines = [
-    `Hey ${firstName}! What's up?`,
-    `Heyy ${firstName}, I'm here! What's on your mind?`,
-    `Hi ${firstName}! What can I help you with?`,
+  const pool = [
+    `Hey ${firstName}! I'm right here — what's up?`,
+    `Heyy ${firstName}! Ready to take on the day together?`,
+    `Hi ${firstName}! Tell me what's on your mind.`,
   ];
-  const boyLines = [
-    `Hey ${firstName}, what's up?`,
-    `Yo ${firstName}, I'm listening! What do you need?`,
-    `Hey ${firstName}! How's your day going?`,
-  ];
-  const neutralLines = [
-    `Hey ${firstName}, how can I help?`,
-    `I'm listening, ${firstName}. What's next?`,
-  ];
-  const pool =
-    persona === "girl"
-      ? girlLines
-      : persona === "boy"
-        ? boyLines
-        : neutralLines;
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
@@ -239,7 +224,8 @@ export function VoiceCompanion({
   onAddTask,
   onUpdatePreferences,
 }: VoiceCompanionProps) {
-  const persona = preferences.aiCompanionVoice || "girl";
+  // Mino has one signature voice & personality across MONO
+  const persona = "girl" as const;
   const companionName = preferences.aiCompanionName?.trim() || "Mino";
   const autoSpeak = preferences.aiAutoSpeak !== false;
   const wakeWordEnabled = Boolean(preferences.aiWakeWordEnabled);
@@ -1054,11 +1040,7 @@ export function VoiceCompanion({
                           ? "Speaking…"
                           : wakeActive
                             ? `Say "Hey ${companionName}" anytime`
-                            : persona === "girl"
-                              ? "Warm girl voice"
-                              : persona === "boy"
-                                ? "Chill boy voice"
-                                : "Calm assistant"}
+                            : "Your MONO companion"}
                   </span>
                 </div>
               </div>

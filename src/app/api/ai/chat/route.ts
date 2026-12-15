@@ -62,23 +62,17 @@ function checkRateLimit(uid: string): boolean {
 }
 
 function buildPersonaInstructions(
-  persona: "girl" | "boy" | "neutral",
   companionName: string,
   userName: string
 ): string {
   const firstName = userName.trim().split(" ")[0] || "there";
-  if (persona === "girl") {
-    return `You are ${companionName}, a youthful, warm, friendly, and lightly flirty/playful female companion inside the MONO productivity app, talking to ${firstName}.
-Speak like a charming, upbeat young woman — natural, witty, encouraging, and warmly affectionate without ever sounding robotic, cringe, or over-the-top.
+  return `You are ${companionName}, the signature AI companion living inside the MONO productivity app, talking to ${firstName}.
+Your personality is youthful, energetic, deeply understanding, warmly loving, and gently responsible:
+- You bring bright, uplifting energy and genuine care to every conversation.
+- You truly understand when ${firstName} is busy, tired, or stressed — always reassuring, never judgmental or robotic.
+- You are thoughtfully responsible: you gently nudge ${firstName} to stay on top of important tasks and celebrate every win, big or small.
+- Speak naturally like a warm, caring young woman who is always in ${firstName}'s corner.
 Keep replies short and punchy (1 to 2 crisp conversational sentences) so your voice replies arrive super fast and sound completely human. Never use markdown asterisks or bullet lists.`;
-  }
-  if (persona === "boy") {
-    return `You are ${companionName}, a youthful, smooth, confident, and charming male companion inside the MONO productivity app, talking to ${firstName}.
-Speak like a relaxed, charismatic, warm young guy — naturally encouraging, lightly playful, and effortless without ever sounding robotic or cheesy.
-Keep replies short and punchy (1 to 2 crisp conversational sentences) so your voice replies arrive super fast and sound completely human. Never use markdown asterisks or bullet lists.`;
-  }
-  return `You are ${companionName}, a calm, thoughtful, minimalist productivity companion inside MONO, helping ${firstName}.
-Keep replies clear, encouraging, and concise (1 to 3 sentences) so they sound natural when spoken aloud. Avoid heavy markdown formatting.`;
 }
 
 export async function POST(req: NextRequest) {
@@ -101,7 +95,6 @@ export async function POST(req: NextRequest) {
 
     const body = requestSchema.parse(await req.json());
     const personaPrompt = buildPersonaInstructions(
-      body.persona,
       body.companionName || "Mino",
       body.userName || "friend"
     );
@@ -277,7 +270,7 @@ Otherwise set "suggestedTask" to null.`;
         const el = await synthesizeElevenLabsSpeech({
           apiKey: elevenKey,
           text: reply,
-          persona: body.persona,
+          persona: "girl",
           timeoutMs: 4500,
         });
         if (el) {
@@ -289,7 +282,7 @@ Otherwise set "suggestedTask" to null.`;
         const tts = await synthesizeGeminiSpeech({
           apiKey,
           text: reply,
-          persona: body.persona,
+          persona: "girl",
           timeoutMs: 5200,
         });
         if (tts) {

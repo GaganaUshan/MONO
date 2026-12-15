@@ -1450,12 +1450,12 @@ export function SettingsView({
         )}
       </div>
 
-      {/* AI Voice Companion Settings */}
+      {/* Mino — AI Voice Companion Settings */}
       <div className="panel">
         <div className="panel-header">
           <h2>
             <Sparkles size={16} />
-            AI Voice Companion
+            Mino — Voice Companion
           </h2>
           <span className="count-chip">
             {preferences.aiCompanionEnabled !== false ? "Active" : "Off"}
@@ -1463,13 +1463,13 @@ export function SettingsView({
         </div>
 
         <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>
-          Talk or chat with your personal MONO companion. Switch between a warm girl
-          voice, chill boy voice, or calm minimalist assistant anytime.
+          Meet Mino — your energetic, understanding, and caring MONO companion,
+          always here to chat, cheer you on, and gently keep your day on track.
         </p>
 
         <div style={{ display: "grid", gap: 12 }}>
           <label className="toggle-row">
-            <span>Show floating voice companion</span>
+            <span>Show floating Mino companion</span>
             <input
               type="checkbox"
               checked={preferences.aiCompanionEnabled !== false}
@@ -1478,42 +1478,6 @@ export function SettingsView({
               }
             />
           </label>
-
-          <div>
-            <span
-              style={{
-                display: "block",
-                fontSize: 12,
-                color: "var(--text-soft)",
-                marginBottom: 8,
-              }}
-            >
-              Voice &amp; Personality
-            </span>
-            <div className="segmented" style={{ width: "100%", flexWrap: "wrap" }}>
-              {(
-                [
-                  { id: "girl", label: "Girl (Youthful & Playful)" },
-                  { id: "boy", label: "Boy (Smooth & Charming)" },
-                  { id: "neutral", label: "Calm Minimalist" },
-                ] as const
-              ).map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  style={{ flex: 1 }}
-                  className={
-                    (preferences.aiCompanionVoice || "girl") === v.id
-                      ? "active"
-                      : ""
-                  }
-                  onClick={() => onUpdatePreferences({ aiCompanionVoice: v.id })}
-                >
-                  {v.label}
-                </button>
-              ))}
-            </div>
-          </div>
 
           <div className="field" style={{ margin: 0 }}>
             <label htmlFor="ai-companion-name">Companion name (optional)</label>
