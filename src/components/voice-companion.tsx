@@ -57,9 +57,9 @@ const QUICK_PROMPTS = [
   "Give me a poem title idea",
 ];
 
-// Phonetic wake-word matcher for "Hey Mino" (covers common speech recognition spellings)
+// Flexible wake-word matcher: triggers on "Hey", "Hey Mino" (and phonetic variants), or "Mino"
 const WAKE_WORD_REGEX =
-  /\b(?:hey|hi|hello|okay|ok)\s+(?:mino|meno|meeno|minow|minou|meano|mono|mina|neeno)\b[,.!\s]*/i;
+  /^\s*(?:hey|hi|hello|okay|ok)\b(?:\s+(?:mino|meno|meeno|minow|minnow|minou|meano|me\s*know|mono|mina|mini|nino|neeno|vino|reno|dino|mean))?[,.!\s]*|\b(?:hey|hi)\s+(?:mino|meno|meeno|minow|minnow|me\s*know|mono|mina|mini|nino|vino)\b[,.!\s]*|\bmino\b[,.!\s]*/i;
 
 interface BrowserSpeechRecognition {
   lang: string;
@@ -207,14 +207,14 @@ export function VoiceCompanion({
     }
   }, [messages, thinking, open]);
 
-  // Acquire hardware noise-suppressed mic stream (WebRTC noiseSuppression + echoCancellation + autoGainControl)
-  const ensureNoiseCancelledMic = useCallback(async () => {
-    if (noiseStreamRef.current) return true;
+  // Verify mic permission (and immediately release stream tracks so Windows/Android
+  // audio drivers don't lock the mic away from SpeechRecognition)
+  const ensureMicPermission = useCallback(async () => {
     if (
       typeof navigator === "undefined" ||
       !navigator.mediaDevices?.getUserMedia
     ) {
-      return false;
+      return true;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -224,7 +224,7 @@ export function VoiceCompanion({
           autoGainControl: true,
         },
       });
-      noiseStreamRef.current = stream;
+      stream.getTracks().forEach((t) => t.stop());
       return true;
     } catch {
       return false;
@@ -449,7 +449,11 @@ export function VoiceCompanion({
 
     stopSpeaking();
     setError("");
-    await ensureNoiseCancelledMic();
+    const ok = await ensureMicPermission();
+    if (!ok) {
+      setError("Microphone permission was denied. Please allow mic access in your browser.");
+      return;
+    }
 
     const rec = new Ctor();
     rec.lang = "en-US";
@@ -484,7 +488,7 @@ export function VoiceCompanion({
     } catch {
       setListening(false);
     }
-  }, [ensureNoiseCancelledMic, sendMessage, stopSpeaking]);
+  }, [ensureMicPermission, sendMessage, stopSpeaking]);
 
   const handleToggleMic = () => {
     if (listening) {
@@ -497,7 +501,7 @@ export function VoiceCompanion({
 
   // Hands-free "Hey Mino" background wake-word listener (when enabled & panel is closed/idle)
   useEffect(() => {
-    if (!wakeWordEnabled || !speechSupported || listening || Boolean(speakingId) || thinking) {
+    if (!wakeWordEnabled || !speechSupported || open || listening || Boolean(speakingId) || thinking) {
       try {
         wakeRecRef.current?.stop();
       } catch {
@@ -514,8 +518,8 @@ export function VoiceCompanion({
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
 
     const startWakeListener = async () => {
-      await ensureNoiseCancelledMic();
-      if (cancelled) return;
+      const ok = await ensureMicPermission();
+      if (cancelled || !ok) return;
 
       const rec = new Ctor();
       rec.lang = "en-US";
@@ -538,12 +542,12 @@ export function VoiceCompanion({
             setWakeActive(false);
             setOpen(true);
 
-            // Check if the user spoke a follow-up request right after "Hey Mino ..."
+            // Check if the user spoke a follow-up request right after "Hey / Hey Mino ..."
             const afterWake = transcript
               .slice((match.index || 0) + match[0].length)
               .trim();
 
-            if (afterWake.length >= 4 && event.results[i]?.isFinal) {
+            if (afterWake.length >= 5 && event.results[i]?.isFinal) {
               sendMessage(afterWake);
             } else {
               // Instant (< 0.5s) greeting by first name, then immediately listen for their reply
@@ -582,7 +586,7 @@ export function VoiceCompanion({
         if (!cancelled) {
           restartTimer = setTimeout(() => {
             if (!cancelled) startWakeListener();
-          }, 450);
+          }, 400);
         }
       };
 
@@ -609,9 +613,10 @@ export function VoiceCompanion({
     };
   }, [
     autoSpeak,
-    ensureNoiseCancelledMic,
+    ensureMicPermission,
     firstName,
     listening,
+    open,
     persona,
     sendMessage,
     speakingId,
