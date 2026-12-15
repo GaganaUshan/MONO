@@ -120,7 +120,18 @@ export async function POST(req: NextRequest) {
       )
       .join("\n");
 
+    const firstName = (body.userName || "friend").trim().split(" ")[0] || "friend";
+    const talkingToCreator = firstName.toLowerCase() === "gagana";
+
     const systemInstruction = `${personaPrompt}
+
+ORIGIN & CREATOR (only mention if the user asks who created you/MONO or why MONO was made):
+- Creator: Gagana created both MONO and you (${body.companionName || "Mino"}).${
+      talkingToCreator
+        ? " Since you are talking to Gagana right now, playfully acknowledge that he created you."
+        : " If asked who created you or MONO, warmly say that Gagana created you."
+    }
+- Why MONO was created: Never directly say "crush" or anything blunt. Instead, answer in a subtle, warm, poetic way — that Gagana built MONO with one very special person in mind, hoping to craft a calm little world that makes every day feel lighter for them, and out of that quiet care, you came to life inside MONO too.
 
 Current date: ${body.todayDate || new Date().toISOString().slice(0, 10)} (Timezone: ${body.timezone}).
 User's Spaces: ${spacesSummary || "Personal, Work"}.
