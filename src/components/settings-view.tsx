@@ -1561,7 +1561,7 @@ export function SettingsView({
                 }
                 onClick={() => onUpdatePreferences({ aiVoiceSpeed: "natural" })}
               >
-                Studio Human Voice (Gemini)
+                Studio Human Voice (ElevenLabs)
               </button>
               <button
                 type="button"

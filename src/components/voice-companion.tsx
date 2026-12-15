@@ -162,13 +162,13 @@ function speakWithBrowserVoice(
   window.speechSynthesis.speak(utter);
 }
 
-function base64ToWavBlob(b64: string): Blob {
+function base64ToAudioBlob(b64: string, mimeType = "audio/mpeg"): Blob {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return new Blob([bytes], { type: "audio/wav" });
+  return new Blob([bytes], { type: mimeType });
 }
 
 export function VoiceCompanion({
@@ -454,7 +454,7 @@ export function VoiceCompanion({
             userName: user.displayName || "friend",
             todayDate: todayKey(),
             timezone: preferences.timezone || "UTC",
-            withAudio: false,
+            withAudio: autoSpeak && voiceSpeed !== "fast",
             context: taskContext,
           }),
         });
@@ -463,6 +463,7 @@ export function VoiceCompanion({
           reply?: string;
           suggestedTask?: SuggestedTask | null;
           audioBase64?: string | null;
+          audioMimeType?: string | null;
           error?: string;
         };
 
@@ -487,7 +488,10 @@ export function VoiceCompanion({
 
         if (autoSpeak) {
           const preloadedBlob = data.audioBase64
-            ? base64ToWavBlob(data.audioBase64)
+            ? base64ToAudioBlob(
+                data.audioBase64,
+                data.audioMimeType || "audio/mpeg"
+              )
             : null;
           speakText(assistantMsg.id, assistantMsg.text, {
             preloadedBlob,
@@ -513,6 +517,7 @@ export function VoiceCompanion({
       taskContext,
       thinking,
       user,
+      voiceSpeed,
     ]
   );
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyFirebaseIdToken } from "@/lib/server/firebase-admin";
+import { synthesizeElevenLabsSpeech } from "@/lib/server/elevenlabs-tts";
 import { synthesizeGeminiSpeech } from "@/lib/server/gemini-tts";
 
 const requestSchema = z.object({
@@ -255,22 +256,39 @@ Otherwise set "suggestedTask" to null.`;
       // Fallback: use raw text directly if model returned plain text
     }
 
-    // When voice mode is active, synthesize Gemini Neural TTS in the same server round-trip
-    // to eliminate an extra HTTP + JWT hop!
+    // When voice mode is active, synthesize ElevenLabs Flash v2.5 (~250ms) in the same
+    // server round-trip to eliminate an extra HTTP + JWT hop!
     let audioBase64: string | null = null;
+    let audioMimeType: string | null = null;
     if (body.withAudio && reply) {
-      const tts = await synthesizeGeminiSpeech({
-        apiKey,
-        text: reply,
-        persona: body.persona,
-        timeoutMs: 5200,
-      });
-      if (tts) {
-        audioBase64 = tts.wavBuffer.toString("base64");
+      const elevenKey = (process.env.ELEVENLABS_API_KEY || "").trim();
+      if (elevenKey) {
+        const el = await synthesizeElevenLabsSpeech({
+          apiKey: elevenKey,
+          text: reply,
+          persona: body.persona,
+          timeoutMs: 4500,
+        });
+        if (el) {
+          audioBase64 = el.audioBuffer.toString("base64");
+          audioMimeType = el.mimeType;
+        }
+      }
+      if (!audioBase64) {
+        const tts = await synthesizeGeminiSpeech({
+          apiKey,
+          text: reply,
+          persona: body.persona,
+          timeoutMs: 5200,
+        });
+        if (tts) {
+          audioBase64 = tts.wavBuffer.toString("base64");
+          audioMimeType = tts.mimeType;
+        }
       }
     }
 
-    return NextResponse.json({ reply, suggestedTask, audioBase64 });
+    return NextResponse.json({ reply, suggestedTask, audioBase64, audioMimeType });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "AI chat failed.";
     const status =
