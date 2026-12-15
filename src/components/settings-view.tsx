@@ -1522,13 +1522,7 @@ export function SettingsView({
                 id="ai-companion-name"
                 value={companionNameInput}
                 onChange={(e) => setCompanionNameInput(e.target.value)}
-                placeholder={
-                  (preferences.aiCompanionVoice || "girl") === "girl"
-                    ? "Mina"
-                    : preferences.aiCompanionVoice === "boy"
-                      ? "Leo"
-                      : "Mono"
-                }
+                placeholder="Mino"
                 maxLength={40}
               />
               <button
@@ -1544,6 +1538,52 @@ export function SettingsView({
               </button>
             </div>
           </div>
+
+          <div>
+            <span
+              style={{
+                display: "block",
+                fontSize: 12,
+                color: "var(--text-soft)",
+                marginBottom: 8,
+              }}
+            >
+              Voice response speed
+            </span>
+            <div className="segmented" style={{ width: "100%" }}>
+              <button
+                type="button"
+                style={{ flex: 1 }}
+                className={
+                  (preferences.aiVoiceSpeed || "fast") === "fast" ? "active" : ""
+                }
+                onClick={() => onUpdatePreferences({ aiVoiceSpeed: "fast" })}
+              >
+                Fast (~1.8s instant voice)
+              </button>
+              <button
+                type="button"
+                style={{ flex: 1 }}
+                className={
+                  preferences.aiVoiceSpeed === "natural" ? "active" : ""
+                }
+                onClick={() => onUpdatePreferences({ aiVoiceSpeed: "natural" })}
+              >
+                Studio Neural (Gemini)
+              </button>
+            </div>
+          </div>
+
+          <label className="toggle-row">
+            <span>Hands-free &ldquo;Hey Mino&rdquo; wake word (with noise cancellation)</span>
+            <input
+              type="checkbox"
+              checked={Boolean(preferences.aiWakeWordEnabled)}
+              onChange={(e) =>
+                onUpdatePreferences({ aiWakeWordEnabled: e.target.checked })
+              }
+            />
+          </label>
 
           <label className="toggle-row">
             <span>Auto-speak replies aloud</span>

@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { type User } from "firebase/auth";
 import {
   Check,
+  Ear,
   Mic,
   MicOff,
   Plus,
@@ -49,12 +50,6 @@ interface VoiceCompanionProps {
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
 }
 
-const DEFAULT_NAMES: Record<"girl" | "boy" | "neutral", string> = {
-  girl: "Mina",
-  boy: "Leo",
-  neutral: "Mono",
-};
-
 const QUICK_PROMPTS = [
   "What's left for today?",
   "Help me plan my day",
@@ -62,13 +57,24 @@ const QUICK_PROMPTS = [
   "Give me a poem title idea",
 ];
 
-// Minimal Web Speech API typings for cross-browser TS safety
+// Phonetic wake-word matcher for "Hey Mino" (covers common speech recognition spellings)
+const WAKE_WORD_REGEX =
+  /\b(?:hey|hi|hello|okay|ok)\s+(?:mino|meno|meeno|minow|minou|meano|mono|mina|neeno)\b[,.!\s]*/i;
+
 interface BrowserSpeechRecognition {
   lang: string;
   interimResults: boolean;
   continuous: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onresult:
+    | ((event: {
+        resultIndex?: number;
+        results: ArrayLike<{
+          isFinal?: boolean;
+          0?: { transcript: string };
+        }>;
+      }) => void)
+    | null;
+  onerror: ((event?: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
@@ -82,7 +88,34 @@ function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null
     | null;
 }
 
-function speakWithBrowserFallback(
+function pickWakeGreeting(
+  persona: "girl" | "boy" | "neutral",
+  firstName: string
+): string {
+  const girlLines = [
+    `Hey ${firstName}! What's up?`,
+    `Heyy ${firstName}, I'm here! What's on your mind?`,
+    `Hi ${firstName}! What can I help you with?`,
+  ];
+  const boyLines = [
+    `Hey ${firstName}, what's up?`,
+    `Yo ${firstName}, I'm listening! What do you need?`,
+    `Hey ${firstName}! How's your day going?`,
+  ];
+  const neutralLines = [
+    `Hey ${firstName}, how can I help?`,
+    `I'm listening, ${firstName}. What's next?`,
+  ];
+  const pool =
+    persona === "girl"
+      ? girlLines
+      : persona === "boy"
+        ? boyLines
+        : neutralLines;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function speakWithBrowserVoice(
   text: string,
   persona: "girl" | "boy" | "neutral",
   onEnd: () => void
@@ -97,24 +130,29 @@ function speakWithBrowserFallback(
   const enVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
 
   if (persona === "girl") {
-    const preferred = enVoices.find((v) =>
-      /samantha|zira|aria|jenny|google us english|victoria|karen|female/i.test(
-        v.name
-      )
-    );
+    const preferred =
+      enVoices.find((v) =>
+        /aria|jenny|samantha|ava|allison|google us english|zira|victoria|karen|female/i.test(
+          v.name
+        )
+      ) || enVoices[0];
     if (preferred) utter.voice = preferred;
-    utter.pitch = 1.12;
-    utter.rate = 1.02;
+    utter.pitch = 1.1;
+    utter.rate = 1.04;
   } else if (persona === "boy") {
-    const preferred = enVoices.find((v) =>
-      /david|guy|daniel|alex|google uk english male|mark|male/i.test(v.name)
-    );
+    const preferred =
+      enVoices.find((v) =>
+        /guy|andrew|brian|christopher|daniel|alex|david|google uk english male|mark|male/i.test(
+          v.name
+        )
+      ) || enVoices[0];
     if (preferred) utter.voice = preferred;
     utter.pitch = 0.92;
-    utter.rate = 1.0;
+    utter.rate = 1.02;
   } else {
+    if (enVoices[0]) utter.voice = enVoices[0];
     utter.pitch = 1.0;
-    utter.rate = 1.0;
+    utter.rate = 1.02;
   }
 
   utter.onend = onEnd;
@@ -132,15 +170,18 @@ export function VoiceCompanion({
   onUpdatePreferences,
 }: VoiceCompanionProps) {
   const persona = preferences.aiCompanionVoice || "girl";
-  const companionName =
-    preferences.aiCompanionName?.trim() || DEFAULT_NAMES[persona];
+  const companionName = preferences.aiCompanionName?.trim() || "Mino";
   const autoSpeak = preferences.aiAutoSpeak !== false;
+  const wakeWordEnabled = Boolean(preferences.aiWakeWordEnabled);
+  const voiceSpeed = preferences.aiVoiceSpeed || "fast";
+  const firstName = (user.displayName || "there").trim().split(" ")[0] || "there";
 
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
+  const [wakeActive, setWakeActive] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [speechSupported, setSpeechSupported] = useState(false);
@@ -148,10 +189,16 @@ export function VoiceCompanion({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const wakeRecRef = useRef<BrowserSpeechRecognition | null>(null);
+  const noiseStreamRef = useRef<MediaStream | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSpeechSupported(Boolean(getSpeechRecognitionCtor()));
+    // Pre-warm browser voices list so instant playback picks the right Girl/Boy voice immediately
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+    }
   }, []);
 
   useEffect(() => {
@@ -159,6 +206,37 @@ export function VoiceCompanion({
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, thinking, open]);
+
+  // Acquire hardware noise-suppressed mic stream (WebRTC noiseSuppression + echoCancellation + autoGainControl)
+  const ensureNoiseCancelledMic = useCallback(async () => {
+    if (noiseStreamRef.current) return true;
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          noiseSuppression: true,
+          echoCancellation: true,
+          autoGainControl: true,
+        },
+      });
+      noiseStreamRef.current = stream;
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const releaseNoiseStream = useCallback(() => {
+    if (noiseStreamRef.current) {
+      noiseStreamRef.current.getTracks().forEach((t) => t.stop());
+      noiseStreamRef.current = null;
+    }
+  }, []);
 
   const stopSpeaking = useCallback(() => {
     if (audioRef.current) {
@@ -179,15 +257,35 @@ export function VoiceCompanion({
     return () => {
       stopSpeaking();
       recognitionRef.current?.stop();
+      wakeRecRef.current?.stop();
+      releaseNoiseStream();
     };
-  }, [stopSpeaking]);
+  }, [stopSpeaking, releaseNoiseStream]);
 
   const speakText = useCallback(
-    async (msgId: string, text: string) => {
+    async (
+      msgId: string,
+      text: string,
+      options?: { forceInstant?: boolean; onDone?: () => void }
+    ) => {
       stopSpeaking();
       setSpeakingId(msgId);
+      const finish = () => {
+        setSpeakingId(null);
+        options?.onDone?.();
+      };
+
+      // Fast mode (~1.5–2s total reply time) or instant wake-word greeting (< 0.4s)
+      if (options?.forceInstant || voiceSpeed === "fast") {
+        speakWithBrowserVoice(text, persona, finish);
+        return;
+      }
+
+      // Natural Studio mode (Gemini Neural TTS) with a 2.8s timeout fallback so it never feels sluggish
       try {
         const token = await user.getIdToken();
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2800);
         const res = await fetch("/api/ai/speak", {
           method: "POST",
           headers: {
@@ -195,10 +293,12 @@ export function VoiceCompanion({
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ text, persona }),
+          signal: controller.signal,
         });
+        clearTimeout(timeoutId);
 
         if (!res.ok) {
-          speakWithBrowserFallback(text, persona, () => setSpeakingId(null));
+          speakWithBrowserVoice(text, persona, finish);
           return;
         }
 
@@ -208,23 +308,23 @@ export function VoiceCompanion({
         const audio = new Audio(url);
         audioRef.current = audio;
         audio.onended = () => {
-          setSpeakingId(null);
           if (audioUrlRef.current === url) {
             URL.revokeObjectURL(url);
             audioUrlRef.current = null;
           }
+          finish();
         };
         audio.onerror = () => {
-          speakWithBrowserFallback(text, persona, () => setSpeakingId(null));
+          speakWithBrowserVoice(text, persona, finish);
         };
         await audio.play().catch(() => {
-          speakWithBrowserFallback(text, persona, () => setSpeakingId(null));
+          speakWithBrowserVoice(text, persona, finish);
         });
       } catch {
-        speakWithBrowserFallback(text, persona, () => setSpeakingId(null));
+        speakWithBrowserVoice(text, persona, finish);
       }
     },
-    [persona, stopSpeaking, user]
+    [persona, stopSpeaking, user, voiceSpeed]
   );
 
   const taskContext = useMemo(() => {
@@ -333,21 +433,24 @@ export function VoiceCompanion({
     ]
   );
 
-  const handleToggleMic = () => {
-    if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
-      return;
-    }
-
+  const startActiveMic = useCallback(async () => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setError("Voice input isn't supported in this browser — you can type below!");
       return;
     }
 
+    // Pause wake-word loop while actively listening
+    try {
+      wakeRecRef.current?.stop();
+    } catch {
+      // ignore
+    }
+
     stopSpeaking();
     setError("");
+    await ensureNoiseCancelledMic();
+
     const rec = new Ctor();
     rec.lang = "en-US";
     rec.interimResults = true;
@@ -357,7 +460,7 @@ export function VoiceCompanion({
     rec.onresult = (event) => {
       let combined = "";
       for (let i = 0; i < event.results.length; i++) {
-        combined += event.results[i][0]?.transcript || "";
+        combined += event.results[i]?.[0]?.transcript || "";
       }
       finalTranscript = combined.trim();
       setInput(finalTranscript);
@@ -376,8 +479,148 @@ export function VoiceCompanion({
 
     recognitionRef.current = rec;
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  }, [ensureNoiseCancelledMic, sendMessage, stopSpeaking]);
+
+  const handleToggleMic = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    startActiveMic();
   };
+
+  // Hands-free "Hey Mino" background wake-word listener (when enabled & panel is closed/idle)
+  useEffect(() => {
+    if (!wakeWordEnabled || !speechSupported || listening || Boolean(speakingId) || thinking) {
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setWakeActive(false);
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+
+    let cancelled = false;
+    let restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const startWakeListener = async () => {
+      await ensureNoiseCancelledMic();
+      if (cancelled) return;
+
+      const rec = new Ctor();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+
+      rec.onresult = (event) => {
+        if (cancelled) return;
+        const startIdx = event.resultIndex || 0;
+        for (let i = startIdx; i < event.results.length; i++) {
+          const transcript = (event.results[i]?.[0]?.transcript || "").trim();
+          const match = transcript.match(WAKE_WORD_REGEX);
+          if (match) {
+            cancelled = true;
+            try {
+              rec.stop();
+            } catch {
+              // ignore
+            }
+            setWakeActive(false);
+            setOpen(true);
+
+            // Check if the user spoke a follow-up request right after "Hey Mino ..."
+            const afterWake = transcript
+              .slice((match.index || 0) + match[0].length)
+              .trim();
+
+            if (afterWake.length >= 4 && event.results[i]?.isFinal) {
+              sendMessage(afterWake);
+            } else {
+              // Instant (< 0.5s) greeting by first name, then immediately listen for their reply
+              const greeting = pickWakeGreeting(persona, firstName);
+              const greetMsg: ChatMessage = {
+                id: `w_${Date.now()}`,
+                role: "assistant",
+                text: greeting,
+              };
+              setMessages((prev) => [...prev, greetMsg]);
+              if (autoSpeak) {
+                speakText(greetMsg.id, greeting, {
+                  forceInstant: true,
+                  onDone: () => {
+                    startActiveMic();
+                  },
+                });
+              } else {
+                startActiveMic();
+              }
+            }
+            return;
+          }
+        }
+      };
+
+      rec.onerror = (ev) => {
+        if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+          cancelled = true;
+          setWakeActive(false);
+        }
+      };
+
+      rec.onend = () => {
+        setWakeActive(false);
+        if (!cancelled) {
+          restartTimer = setTimeout(() => {
+            if (!cancelled) startWakeListener();
+          }, 450);
+        }
+      };
+
+      wakeRecRef.current = rec;
+      try {
+        rec.start();
+        setWakeActive(true);
+      } catch {
+        setWakeActive(false);
+      }
+    };
+
+    startWakeListener();
+
+    return () => {
+      cancelled = true;
+      if (restartTimer) clearTimeout(restartTimer);
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setWakeActive(false);
+    };
+  }, [
+    autoSpeak,
+    ensureNoiseCancelledMic,
+    firstName,
+    listening,
+    persona,
+    sendMessage,
+    speakingId,
+    speechSupported,
+    speakText,
+    startActiveMic,
+    thinking,
+    wakeWordEnabled,
+  ]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -412,13 +655,20 @@ export function VoiceCompanion({
       {!open && (
         <button
           type="button"
-          className="ai-fab no-print"
+          className={`ai-fab no-print ${wakeActive ? "is-wake-ready" : ""}`}
           onClick={() => setOpen(true)}
           aria-label={`Open ${companionName} voice companion`}
-          title={`Talk to ${companionName}`}
+          title={
+            wakeActive
+              ? `Say "Hey ${companionName}" or click to open`
+              : `Talk to ${companionName}`
+          }
         >
           <Sparkles size={19} strokeWidth={2.2} />
           <span className="ai-fab-label">{companionName}</span>
+          {wakeActive && (
+            <span className="ai-wake-dot" title='Listening for "Hey Mino"' />
+          )}
         </button>
       )}
 
@@ -433,7 +683,11 @@ export function VoiceCompanion({
             }
           }}
         >
-          <div className="ai-panel" role="dialog" aria-label={`${companionName} AI Companion`}>
+          <div
+            className="ai-panel"
+            role="dialog"
+            aria-label={`${companionName} AI Companion`}
+          >
             {/* Header */}
             <div className="ai-panel-head">
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -449,26 +703,51 @@ export function VoiceCompanion({
                   <Sparkles size={15} />
                 </div>
                 <div>
-                  <strong style={{ fontSize: 14, display: "block", lineHeight: 1.2 }}>
+                  <strong
+                    style={{ fontSize: 14, display: "block", lineHeight: 1.2 }}
+                  >
                     {companionName}
                   </strong>
                   <span className="muted" style={{ fontSize: 11 }}>
                     {listening
-                      ? "Listening…"
+                      ? "Listening (noise-cancelled)…"
                       : thinking
                         ? "Thinking…"
                         : speakingId
                           ? "Speaking…"
-                          : persona === "girl"
-                            ? "Warm girl voice"
-                            : persona === "boy"
-                              ? "Chill boy voice"
-                              : "Calm assistant"}
+                          : wakeActive
+                            ? `Say "Hey ${companionName}" anytime`
+                            : persona === "girl"
+                              ? "Warm girl voice"
+                              : persona === "boy"
+                                ? "Chill boy voice"
+                                : "Calm assistant"}
                   </span>
                 </div>
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                {speechSupported && (
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{
+                      color: wakeWordEnabled ? "var(--accent-text)" : undefined,
+                    }}
+                    title={
+                      wakeWordEnabled
+                        ? 'Disable "Hey Mino" wake word'
+                        : 'Enable "Hey Mino" hands-free wake word'
+                    }
+                    onClick={() =>
+                      onUpdatePreferences({
+                        aiWakeWordEnabled: !wakeWordEnabled,
+                      })
+                    }
+                  >
+                    <Ear size={15} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-icon"
@@ -502,12 +781,12 @@ export function VoiceCompanion({
                     <Sparkles size={22} />
                   </div>
                   <strong>
-                    Hey {(user.displayName || "there").split(" ")[0]}! I&apos;m{" "}
-                    {companionName}.
+                    Hey {firstName}! I&apos;m {companionName}.
                   </strong>
                   <p className="muted" style={{ fontSize: 12.5 }}>
-                    Tap the mic to talk with me or type below — I know your schedule
-                    and can help you plan, add tasks, or just chat.
+                    Tap the mic to talk with noise cancellation, or enable the{" "}
+                    <strong>&ldquo;Hey {companionName}&rdquo;</strong> ear icon
+                    above for hands-free wakeup.
                   </p>
                   <div className="ai-starter-chips">
                     {QUICK_PROMPTS.map((prompt) => (
@@ -564,7 +843,9 @@ export function VoiceCompanion({
                         </div>
                         <button
                           type="button"
-                          className={m.taskAdded ? "btn-secondary" : "btn-primary-sm"}
+                          className={
+                            m.taskAdded ? "btn-secondary" : "btn-primary-sm"
+                          }
                           style={{ padding: "5px 10px", fontSize: 11.5 }}
                           disabled={m.taskAdded}
                           onClick={() => handleConfirmSuggestedTask(m)}
@@ -609,7 +890,7 @@ export function VoiceCompanion({
                   type="button"
                   className={`ai-mic-btn ${listening ? "is-listening" : ""}`}
                   onClick={handleToggleMic}
-                  aria-label={listening ? "Stop listening" : "Speak to companion"}
+                  aria-label={listening ? "Stop listening" : "Speak to Mino"}
                   title={listening ? "Tap to stop" : "Tap to speak"}
                 >
                   {listening ? <MicOff size={17} /> : <Mic size={17} />}

@@ -114,6 +114,8 @@ export interface UserPreferences {
   aiCompanionVoice?: "girl" | "boy" | "neutral";
   aiCompanionName?: string;
   aiAutoSpeak?: boolean;
+  aiWakeWordEnabled?: boolean;
+  aiVoiceSpeed?: "fast" | "natural";
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 

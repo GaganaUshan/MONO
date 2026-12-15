@@ -14,7 +14,7 @@ const requestSchema = z.object({
     .max(12)
     .default([]),
   persona: z.enum(["girl", "boy", "neutral"]).default("girl"),
-  companionName: z.string().max(40).default("Mina"),
+  companionName: z.string().max(40).default("Mino"),
   userName: z.string().max(80).default("friend"),
   todayDate: z.string().max(20).default(""),
   timezone: z.string().max(60).default("UTC"),
@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
     const body = requestSchema.parse(await req.json());
     const personaPrompt = buildPersonaInstructions(
       body.persona,
-      body.companionName || "Mina",
+      body.companionName || "Mino",
       body.userName || "friend"
     );
 
@@ -170,8 +170,8 @@ Otherwise set "suggestedTask" to null.`;
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents,
             generationConfig: {
-              temperature: 0.85,
-              maxOutputTokens: 700,
+              temperature: 0.8,
+              maxOutputTokens: 280,
               responseMimeType: "application/json",
             },
           }),

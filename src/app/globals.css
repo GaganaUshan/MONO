@@ -4124,6 +4124,14 @@ a:focus-visible {
   filter: brightness(1.06);
 }
 
+.ai-wake-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent-ink);
+  animation: syncDotPulse 1.6s ease-in-out infinite;
+}
+
 .ai-panel-backdrop {
   position: fixed;
   inset: 0;
