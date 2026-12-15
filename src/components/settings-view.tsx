@@ -1493,8 +1493,8 @@ export function SettingsView({
             <div className="segmented" style={{ width: "100%", flexWrap: "wrap" }}>
               {(
                 [
-                  { id: "girl", label: "Girl (Warm & Sweet)" },
-                  { id: "boy", label: "Boy (Chill & Sweet)" },
+                  { id: "girl", label: "Girl (Youthful & Playful)" },
+                  { id: "boy", label: "Boy (Smooth & Charming)" },
                   { id: "neutral", label: "Calm Minimalist" },
                 ] as const
               ).map((v) => (
@@ -1555,21 +1555,21 @@ export function SettingsView({
                 type="button"
                 style={{ flex: 1 }}
                 className={
-                  (preferences.aiVoiceSpeed || "fast") === "fast" ? "active" : ""
+                  (preferences.aiVoiceSpeed || "natural") === "natural"
+                    ? "active"
+                    : ""
                 }
-                onClick={() => onUpdatePreferences({ aiVoiceSpeed: "fast" })}
+                onClick={() => onUpdatePreferences({ aiVoiceSpeed: "natural" })}
               >
-                Fast (~1.8s instant voice)
+                Studio Human Voice (Gemini)
               </button>
               <button
                 type="button"
                 style={{ flex: 1 }}
-                className={
-                  preferences.aiVoiceSpeed === "natural" ? "active" : ""
-                }
-                onClick={() => onUpdatePreferences({ aiVoiceSpeed: "natural" })}
+                className={preferences.aiVoiceSpeed === "fast" ? "active" : ""}
+                onClick={() => onUpdatePreferences({ aiVoiceSpeed: "fast" })}
               >
-                Studio Neural (Gemini)
+                Instant Device Voice
               </button>
             </div>
           </div>

@@ -7,10 +7,10 @@ const speakSchema = z.object({
   persona: z.enum(["girl", "boy", "neutral"]).default("girl"),
 });
 
-// Map each MONO persona to a distinct natural Gemini Neural TTS voice
+// Map each MONO persona to a youthful, expressive Gemini Neural TTS voice
 const VOICE_BY_PERSONA: Record<"girl" | "boy" | "neutral", string> = {
-  girl: "Aoede",
-  boy: "Puck",
+  girl: "Leda",
+  boy: "Fenrir",
   neutral: "Zephyr",
 };
 
@@ -52,10 +52,10 @@ export async function POST(req: NextRequest) {
     const voiceName = VOICE_BY_PERSONA[persona];
     const toneHint =
       persona === "girl"
-        ? "Say warmly and naturally like a sweet, friendly girl:"
+        ? "Speak in a youthful, warm, friendly, lightly playful and charming young woman's voice with natural human intonation:"
         : persona === "boy"
-          ? "Say warmly and naturally like a chill, friendly guy:"
-          : "Say calmly and clearly:";
+          ? "Speak in a smooth, confident, warm, youthful and charismatic young man's voice with natural human intonation:"
+          : "Speak calmly, warmly, and naturally:";
 
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(

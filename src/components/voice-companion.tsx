@@ -175,7 +175,7 @@ export function VoiceCompanion({
   const companionName = preferences.aiCompanionName?.trim() || "Mino";
   const autoSpeak = preferences.aiAutoSpeak !== false;
   const wakeWordEnabled = Boolean(preferences.aiWakeWordEnabled);
-  const voiceSpeed = preferences.aiVoiceSpeed || "fast";
+  const voiceSpeed = preferences.aiVoiceSpeed || "natural";
   const firstName = (user.displayName || "there").trim().split(" ")[0] || "there";
 
   const [open, setOpen] = useState(false);
@@ -194,6 +194,7 @@ export function VoiceCompanion({
   const startActiveMicRef = useRef<() => void>(() => {});
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const ttsCacheRef = useRef<Map<string, Blob>>(new Map());
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const wakeRecRef = useRef<BrowserSpeechRecognition | null>(null);
   const noiseStreamRef = useRef<MediaStream | null>(null);
@@ -289,34 +290,15 @@ export function VoiceCompanion({
         options?.onDone?.();
       };
 
-      // Fast mode (~1.5–2s total reply time) or instant wake-word greeting (< 0.4s)
-      if (options?.forceInstant || voiceSpeed === "fast") {
+      // Fast device voice mode (only if user explicitly chose Fast device voice)
+      if (voiceSpeed === "fast" && !options?.forceInstant) {
         speakWithBrowserVoice(text, persona, finish);
         return;
       }
 
-      // Natural Studio mode (Gemini Neural TTS) with a 2.8s timeout fallback so it never feels sluggish
-      try {
-        const token = await user.getIdToken();
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2800);
-        const res = await fetch("/api/ai/speak", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ text, persona }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-
-        if (!res.ok) {
-          speakWithBrowserVoice(text, persona, finish);
-          return;
-        }
-
-        const blob = await res.blob();
+      // Natural Studio Neural Voice (Gemini Leda / Fenrir / Zephyr) with in-memory audio cache
+      const cacheKey = `${persona}::${text}`;
+      const playBlob = async (blob: Blob) => {
         const url = URL.createObjectURL(blob);
         audioUrlRef.current = url;
         const audio = new Audio(url);
@@ -334,6 +316,38 @@ export function VoiceCompanion({
         await audio.play().catch(() => {
           speakWithBrowserVoice(text, persona, finish);
         });
+      };
+
+      const cached = ttsCacheRef.current.get(cacheKey);
+      if (cached) {
+        await playBlob(cached);
+        return;
+      }
+
+      try {
+        const token = await user.getIdToken();
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6500);
+        const res = await fetch("/api/ai/speak", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ text, persona }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        if (!res.ok) {
+          speakWithBrowserVoice(text, persona, finish);
+          return;
+        }
+
+        const blob = await res.blob();
+        if (ttsCacheRef.current.size > 15) ttsCacheRef.current.clear();
+        ttsCacheRef.current.set(cacheKey, blob);
+        await playBlob(blob);
       } catch {
         speakWithBrowserVoice(text, persona, finish);
       }
