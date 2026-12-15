@@ -19,7 +19,7 @@ import {
 import { isTaskOverdue, todayKey } from "@/lib/date-utils";
 import { Space, Task, TaskPriority, UserPreferences } from "@/types/mono";
 
-function MinoFaceIcon({ size = 20 }: { size?: number }) {
+function MinoFaceIcon({ size = 22 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -30,34 +30,50 @@ function MinoFaceIcon({ size = 20 }: { size?: number }) {
       aria-hidden="true"
       style={{ display: "block", flexShrink: 0 }}
     >
-      {/* D-shaped friendly mascot outline */}
+      {/* Left antenna */}
       <path
-        d="M 46 13 H 92 Q 94.5 13 94.5 15.5 V 84.5 Q 94.5 87 92 87 H 46 A 37 37 0 0 1 46 13 Z"
+        d="M 9.5 41 V 29.5 A 1.8 1.8 0 0 1 13.1 29.5 V 38.5 Z"
+        fill="currentColor"
+      />
+      {/* Right antenna */}
+      <path
+        d="M 90.5 41 V 29.5 A 1.8 1.8 0 0 0 86.9 29.5 V 38.5 Z"
+        fill="currentColor"
+      />
+      {/* Left headphone cup */}
+      <path
+        d="M 16.5 38.2 C 10.2 40.2 8.2 45.2 8.2 50 C 8.2 54.8 10.2 59.8 16.5 61.8 C 14.5 57.8 13.8 54 13.8 50 C 13.8 46 14.5 42.2 16.5 38.2 Z"
+        fill="currentColor"
+      />
+      {/* Right headphone cup */}
+      <path
+        d="M 83.5 38.2 C 89.8 40.2 91.8 45.2 91.8 50 C 91.8 54.8 89.8 59.8 83.5 61.8 C 85.5 57.8 86.2 54 86.2 50 C 86.2 46 85.5 42.2 83.5 38.2 Z"
+        fill="currentColor"
+      />
+      {/* Oval speech-bubble bot head with transparent rounded face visor cutout */}
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+        d="M 50 20.5 C 69 20.5 84.2 33.4 84.2 50 C 84.2 66.6 69 79.5 50 79.5 C 43.2 79.5 36.9 77.9 31.6 75.1 C 29.1 77.3 25.8 78.7 23.4 78.7 C 24.9 76.4 26 73.7 26.2 71.1 C 19.8 65.8 15.8 58.3 15.8 50 C 15.8 33.4 31 20.5 50 20.5 Z M 34.5 33.2 H 65.5 C 72.8 33.2 77 39.2 77 50 C 77 60.8 72.8 66.8 65.5 66.8 H 34.5 C 27.2 66.8 23 60.8 23 50 C 23 39.2 27.2 33.2 34.5 33.2 Z"
+      />
+      {/* Left happy arched eye */}
+      <path
+        d="M 31.4 49.4 C 32.8 42.4 41.8 42.4 43.2 49.4 C 39.8 48.1 34.8 48.1 31.4 49.4 Z"
+        fill="currentColor"
+      />
+      {/* Right happy arched eye */}
+      <path
+        d="M 56.8 49.4 C 58.2 42.4 67.2 42.4 68.6 49.4 C 65.2 48.1 60.2 48.1 56.8 49.4 Z"
+        fill="currentColor"
+      />
+      {/* Tiny happy smile */}
+      <path
+        d="M 46.6 53.6 Q 50 57.6 53.4 53.6"
         stroke="currentColor"
-        strokeWidth="6.5"
-        strokeLinejoin="round"
+        strokeWidth="2.9"
         strokeLinecap="round"
-      />
-      {/* Left glossy eye (transparent highlight cutout via evenodd) */}
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        fill="currentColor"
-        d="M 22.5 42.5 A 10.5 10.5 0 1 0 43.5 42.5 A 10.5 10.5 0 1 0 22.5 42.5 Z M 28.8 40.3 A 5.8 5.8 0 1 0 40.4 40.3 A 5.8 5.8 0 1 0 28.8 40.3 Z"
-      />
-      {/* Right glossy eye (transparent highlight cutout via evenodd) */}
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        fill="currentColor"
-        d="M 59.5 42.5 A 10.5 10.5 0 1 0 80.5 42.5 A 10.5 10.5 0 1 0 59.5 42.5 Z M 65.8 40.3 A 5.8 5.8 0 1 0 77.4 40.3 A 5.8 5.8 0 1 0 65.8 40.3 Z"
-      />
-      {/* Happy D-shaped smile with thick curved lower lip */}
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        fill="currentColor"
-        d="M 35 61.5 H 67.5 C 65 78.5 37.5 78.5 35 61.5 Z M 40.5 64.5 H 62 C 59.5 71 43 71 40.5 64.5 Z"
+        fill="none"
       />
     </svg>
   );
@@ -985,7 +1001,7 @@ export function VoiceCompanion({
               : `Talk to ${companionName}`
           }
         >
-          <MinoFaceIcon size={22} />
+          <MinoFaceIcon size={24} />
           <span className="ai-fab-label">{companionName}</span>
           {wakeActive && (
             <span className="ai-wake-dot" title='Listening for "Hey Mino"' />
@@ -1021,7 +1037,7 @@ export function VoiceCompanion({
                         : ""
                   }`}
                 >
-                  <MinoFaceIcon size={19} />
+                  <MinoFaceIcon size={22} />
                 </div>
                 <div>
                   <strong
@@ -1099,7 +1115,7 @@ export function VoiceCompanion({
               {messages.length === 0 ? (
                 <div className="ai-welcome">
                   <div className="ai-welcome-orb">
-                    <MinoFaceIcon size={28} />
+                    <MinoFaceIcon size={32} />
                   </div>
                   <strong>
                     Hey {firstName}! I&apos;m {companionName}.
