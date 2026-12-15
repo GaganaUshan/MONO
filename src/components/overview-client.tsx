@@ -1727,7 +1727,33 @@ export function OverviewClient() {
           <TasksView
             tasks={filteredTasks}
             spaces={spaces}
+            defaultSpaceId={quickSpaceId}
+            defaultPriority={preferences.defaultPriority}
             initialTab={tasksTab}
+            onAddTask={async ({
+              title,
+              notes,
+              spaceId,
+              priority,
+              dueDate,
+              scheduledTime,
+              deadline,
+            }) => {
+              try {
+                await createTask({
+                  title,
+                  notes,
+                  spaceId,
+                  priority,
+                  dueDate,
+                  scheduledTime: scheduledTime ?? null,
+                  deadline: deadline ?? null,
+                });
+                showToast("success", "Task added.");
+              } catch (err) {
+                showToast("error", formatFirebaseError(err));
+              }
+            }}
             onToggleTask={handleToggleTask}
             onEditTask={setEditingTask}
             onDeleteTask={handleDeleteTask}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Calendar,
@@ -9,6 +9,7 @@ import {
   Flame,
   ListTodo,
   PlayCircle,
+  Plus,
   Search,
   X,
 } from "lucide-react";
@@ -39,7 +40,18 @@ export type TasksTab =
 interface TasksViewProps {
   tasks: Task[];
   spaces: Space[];
+  defaultSpaceId: string;
+  defaultPriority?: TaskPriority;
   initialTab?: TasksTab;
+  onAddTask: (payload: {
+    title: string;
+    notes?: string;
+    spaceId: string;
+    priority: TaskPriority;
+    dueDate: string | null;
+    scheduledTime?: string | null;
+    deadline?: string | null;
+  }) => Promise<void>;
   onToggleTask: (task: Task) => void;
   onEditTask: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
@@ -98,7 +110,10 @@ function sortUpcomingFirst(list: Task[], today: string): Task[] {
 export function TasksView({
   tasks,
   spaces,
+  defaultSpaceId,
+  defaultPriority = "medium",
   initialTab = "upcoming",
+  onAddTask,
   onToggleTask,
   onEditTask,
   onDeleteTask,
@@ -116,6 +131,49 @@ export function TasksView({
   const [priorityFilter, setPriorityFilter] = useState<"all" | TaskPriority>(
     "all"
   );
+
+  // Add Task Modal state
+  const [addOpen, setAddOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newNotes, setNewNotes] = useState("");
+  const [newSpaceId, setNewSpaceId] = useState(defaultSpaceId);
+  const [newPriority, setNewPriority] = useState<TaskPriority>(defaultPriority);
+  const [newDate, setNewDate] = useState(today);
+  const [newTime, setNewTime] = useState("");
+  const [newDeadline, setNewDeadline] = useState("");
+  const [adding, setAdding] = useState(false);
+
+  const openAddModal = () => {
+    setNewTitle("");
+    setNewNotes("");
+    setNewSpaceId(spaceFilter !== "all" ? spaceFilter : defaultSpaceId || spaces[0]?.id || "");
+    setNewPriority(priorityFilter !== "all" ? priorityFilter : defaultPriority);
+    setNewDate(dateFilter || today);
+    setNewTime("");
+    setNewDeadline("");
+    setAddOpen(true);
+  };
+
+  const handleCreateTask = async (e: FormEvent) => {
+    e.preventDefault();
+    const targetSpace = newSpaceId || defaultSpaceId || spaces[0]?.id;
+    if (!newTitle.trim() || !targetSpace) return;
+    setAdding(true);
+    try {
+      await onAddTask({
+        title: newTitle.trim(),
+        notes: newNotes.trim() || undefined,
+        spaceId: targetSpace,
+        priority: newPriority,
+        dueDate: newDate || null,
+        scheduledTime: newTime || null,
+        deadline: newDeadline || null,
+      });
+      setAddOpen(false);
+    } finally {
+      setAdding(false);
+    }
+  };
 
   useEffect(() => {
     setTab(initialTab);
@@ -314,6 +372,16 @@ export function TasksView({
               Clear filters
             </button>
           )}
+
+          <button
+            type="button"
+            className="btn-primary-sm"
+            style={{ marginLeft: "auto" }}
+            onClick={openAddModal}
+          >
+            <Plus size={14} />
+            Add task
+          </button>
         </div>
 
         {/* View / Group Tabs */}
@@ -626,6 +694,160 @@ export function TasksView({
               <span>Try clearing a filter or adjusting your search.</span>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Add Task Modal */}
+      {addOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add task"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !adding) setAddOpen(false);
+          }}
+        >
+          <form
+            className="modal-card"
+            onSubmit={handleCreateTask}
+            style={{ display: "grid", gap: 14 }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <h2 style={{ margin: 0, fontSize: 17 }}>New task</h2>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setAddOpen(false)}
+                disabled={adding}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="tasks-new-title">Title</label>
+              <input
+                id="tasks-new-title"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="What needs to be done?"
+                maxLength={280}
+                autoFocus
+                required
+              />
+            </div>
+
+            <div className="drawer-grid-2">
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="tasks-new-space">Space</label>
+                <select
+                  id="tasks-new-space"
+                  value={newSpaceId}
+                  onChange={(e) => setNewSpaceId(e.target.value)}
+                >
+                  {spaces.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="tasks-new-priority">Priority</label>
+                <select
+                  id="tasks-new-priority"
+                  value={newPriority}
+                  onChange={(e) => setNewPriority(e.target.value as TaskPriority)}
+                >
+                  {TASK_PRIORITIES.map((p) => (
+                    <option key={p} value={p}>
+                      {PRIORITY_LABELS[p]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="drawer-grid-2">
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="tasks-new-date">Scheduled date</label>
+                <input
+                  id="tasks-new-date"
+                  type="date"
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                />
+              </div>
+
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="tasks-new-time">Time (optional)</label>
+                <input
+                  id="tasks-new-time"
+                  type="time"
+                  value={newTime}
+                  onChange={(e) => setNewTime(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="tasks-new-deadline">Deadline (optional)</label>
+              <input
+                id="tasks-new-deadline"
+                type="date"
+                value={newDeadline}
+                onChange={(e) => setNewDeadline(e.target.value)}
+              />
+            </div>
+
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="tasks-new-notes">Notes (optional)</label>
+              <textarea
+                id="tasks-new-notes"
+                rows={2}
+                value={newNotes}
+                onChange={(e) => setNewNotes(e.target.value)}
+                placeholder="Extra details or links…"
+                maxLength={2000}
+              />
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                marginTop: 4,
+              }}
+            >
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setAddOpen(false)}
+                disabled={adding}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn-primary-sm"
+                disabled={adding || !newTitle.trim()}
+              >
+                <Plus size={14} />
+                {adding ? "Adding…" : "Add task"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
