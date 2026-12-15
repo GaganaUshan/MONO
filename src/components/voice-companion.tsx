@@ -197,6 +197,7 @@ export function VoiceCompanion({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [speechSupported, setSpeechSupported] = useState(false);
+  const [voiceEpoch, setVoiceEpoch] = useState(0);
 
   const voiceModeRef = useRef<"idle" | "active" | "paused">("idle");
   const openRef = useRef(false);
@@ -204,6 +205,7 @@ export function VoiceCompanion({
   const endSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startActiveMicRef = useRef<() => void>(() => {});
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUnlockedRef = useRef(false);
   const audioUrlRef = useRef<string | null>(null);
   const ttsCacheRef = useRef<Map<string, Blob>>(new Map());
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
@@ -274,10 +276,49 @@ export function VoiceCompanion({
     }
   }, []);
 
+  // Unlock a persistent HTMLAudioElement on user tap so iOS Safari & Android Chrome
+  // allow ElevenLabs MP3 playback immediately after async fetch() without needing a page refresh.
+  const unlockMobileAudio = useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (!audioRef.current) {
+      const el = new Audio();
+      el.setAttribute("playsinline", "true");
+      el.preload = "auto";
+      audioRef.current = el;
+    }
+    if (audioUnlockedRef.current) return;
+    try {
+      // Minimal 44-byte silent WAV to prime mobile autoplay policy inside a user gesture
+      const el = audioRef.current;
+      el.muted = true;
+      el.src =
+        "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+      const p = el.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          el.pause();
+          el.currentTime = 0;
+          el.muted = false;
+          audioUnlockedRef.current = true;
+        }).catch(() => {
+          el.muted = false;
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const stopSpeaking = useCallback(() => {
     if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
+      try {
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
     }
     if (audioUrlRef.current) {
       URL.revokeObjectURL(audioUrlRef.current);
@@ -288,6 +329,65 @@ export function VoiceCompanion({
     }
     setSpeakingId(null);
   }, []);
+
+  // Automatically refresh & re-arm the voice engine when opening/resuming MONO on mobile
+  // (replaces needing a manual page refresh after returning from background or Home Screen)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const refreshVoiceEngine = () => {
+      clearMicTimers();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+      wakeRecRef.current = null;
+      micGrantedRef.current = false;
+      audioUnlockedRef.current = false;
+      setListening(false);
+      setError("");
+      setSpeechSupported(Boolean(getSpeechRecognitionCtor()));
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.getVoices();
+        } catch {
+          // ignore
+        }
+      }
+      setVoiceEpoch((n) => n + 1);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refreshVoiceEngine();
+      }
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        refreshVoiceEngine();
+      }
+    };
+    const onFirstPointer = () => {
+      unlockMobileAudio();
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("pointerdown", onFirstPointer, { passive: true });
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("pointerdown", onFirstPointer);
+    };
+  }, [clearMicTimers, unlockMobileAudio]);
 
   useEffect(() => {
     return () => {
@@ -319,8 +419,14 @@ export function VoiceCompanion({
       const playBlob = async (blob: Blob) => {
         const url = URL.createObjectURL(blob);
         audioUrlRef.current = url;
-        const audio = new Audio(url);
-        audioRef.current = audio;
+        if (!audioRef.current) {
+          const el = new Audio();
+          el.setAttribute("playsinline", "true");
+          audioRef.current = el;
+        }
+        const audio = audioRef.current;
+        audio.muted = false;
+        audio.src = url;
         audio.onended = () => {
           if (audioUrlRef.current === url) {
             URL.revokeObjectURL(url);
@@ -634,6 +740,7 @@ export function VoiceCompanion({
   };
 
   const handleResumeConversation = () => {
+    unlockMobileAudio();
     setVoiceMode("active");
     startActiveMic();
   };
@@ -651,6 +758,7 @@ export function VoiceCompanion({
   };
 
   const handleToggleMic = () => {
+    unlockMobileAudio();
     if (listening) {
       handlePauseConversation();
       return;
@@ -784,11 +892,13 @@ export function VoiceCompanion({
     speakText,
     startActiveMic,
     thinking,
+    voiceEpoch,
     wakeWordEnabled,
   ]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    unlockMobileAudio();
     sendMessage(input);
   };
 
@@ -821,7 +931,10 @@ export function VoiceCompanion({
         <button
           type="button"
           className={`ai-fab no-print ${wakeActive ? "is-wake-ready" : ""}`}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            unlockMobileAudio();
+            setOpen(true);
+          }}
           aria-label={`Open ${companionName} voice companion`}
           title={
             wakeActive
