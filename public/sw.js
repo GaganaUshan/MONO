@@ -1,4 +1,4 @@
-const CACHE_NAME = "mono-shell-v2";
+const CACHE_NAME = "mono-shell-v3";
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
   "/favicon.svg",

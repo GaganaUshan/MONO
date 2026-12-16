@@ -11,22 +11,32 @@
   "theme_color": "#080808",
   "shortcuts": [
     {
-      "name": "Quick Add Task",
-      "short_name": "Quick Add",
-      "url": "/overview?view=overview",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "name": "+ Quick Task",
+      "short_name": "Quick Task",
+      "description": "Jump straight into adding a new MONO task",
+      "url": "/overview?view=overview&quickadd=1",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Calendar",
+      "name": "Today's Calendar",
       "short_name": "Calendar",
+      "description": "Open today's schedule in MONO",
       "url": "/overview?view=calendar",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Overdue Tasks",
-      "short_name": "Overdue",
-      "url": "/overview?view=overdue",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "name": "Diary & Poems",
+      "short_name": "Diary",
+      "description": "Open your private diary and poetry studio",
+      "url": "/overview?view=inbox",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Talk to Mino",
+      "short_name": "Mino",
+      "description": "Open Mino, your MONO voice companion",
+      "url": "/overview?view=overview&mino=1",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ],
   "icons": [

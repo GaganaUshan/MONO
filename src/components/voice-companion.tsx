@@ -101,6 +101,7 @@ interface VoiceCompanionProps {
   tasks: Task[];
   spaces: Space[];
   defaultSpaceId: string;
+  autoOpen?: boolean;
   onAddTask: (payload: {
     title: string;
     spaceId: string;
@@ -221,6 +222,7 @@ export function VoiceCompanion({
   tasks,
   spaces,
   defaultSpaceId,
+  autoOpen,
   onAddTask,
   onUpdatePreferences,
 }: VoiceCompanionProps) {
@@ -275,6 +277,12 @@ export function VoiceCompanion({
   useEffect(() => {
     openRef.current = open;
   }, [open]);
+
+  useEffect(() => {
+    if (autoOpen) {
+      setOpen(true);
+    }
+  }, [autoOpen]);
 
   useEffect(() => {
     setSpeechSupported(Boolean(getSpeechRecognitionCtor()));

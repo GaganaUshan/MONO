@@ -140,6 +140,7 @@ export function OverviewClient() {
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [forceOnboarding, setForceOnboarding] = useState(false);
+  const [autoOpenMino, setAutoOpenMino] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [preferences, setPreferences] =
     useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -177,6 +178,7 @@ export function OverviewClient() {
   const [syncingCalendar, setSyncingCalendar] = useState(false);
   const [pendingDeleteSync, setPendingDeleteSync] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const quickAddInputRef = useRef<HTMLInputElement | null>(null);
 
   const seededSpacesRef = useRef(false);
 
@@ -198,6 +200,13 @@ export function OverviewClient() {
     if (viewParam && NAV_ITEMS.some((i) => i.id === viewParam)) {
       setActiveView(viewParam);
     }
+    if (params.get("mino") === "1") {
+      setAutoOpenMino(true);
+    }
+    if (params.get("quickadd") === "1") {
+      setActiveView("overview");
+      setTimeout(() => quickAddInputRef.current?.focus(), 350);
+    }
     if (params.get("google") === "connected") {
       setToast({ type: "success", text: "Google Calendar connected!" });
     } else if (params.get("googleError")) {
@@ -206,7 +215,13 @@ export function OverviewClient() {
         text: params.get("googleError") || "Google connection failed.",
       });
     }
-    if (params.has("view") || params.has("google") || params.has("googleError")) {
+    if (
+      params.has("view") ||
+      params.has("mino") ||
+      params.has("quickadd") ||
+      params.has("google") ||
+      params.has("googleError")
+    ) {
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
@@ -1393,6 +1408,7 @@ export function OverviewClient() {
                 <form className="quick-add-form" onSubmit={handleQuickAdd}>
                   <div className="quick-add-main">
                     <input
+                      ref={quickAddInputRef}
                       value={quickTitle}
                       onChange={(e) => setQuickTitle(e.target.value)}
                       placeholder="What needs to move forward?"
@@ -2232,6 +2248,7 @@ export function OverviewClient() {
           tasks={tasks}
           spaces={spaces}
           defaultSpaceId={quickSpaceId}
+          autoOpen={autoOpenMino}
           onAddTask={async ({
             title,
             spaceId,
