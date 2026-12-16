@@ -41,6 +41,17 @@ const requestSchema = z.object({
         .max(25)
         .default([]),
       completedToday: z.number().default(0),
+      scheduleAnalysis: z
+        .object({
+          currentTime: z.string().max(10).optional(),
+          freeSlots: z.array(z.string().max(40)).max(8).default([]),
+          conflicts: z.array(z.string().max(140)).max(6).default([]),
+          workloadStatus: z
+            .enum(["light", "balanced", "packed", "overloaded"])
+            .default("balanced"),
+          overdueCount: z.number().default(0),
+        })
+        .optional(),
     })
     .optional(),
 });
@@ -72,11 +83,13 @@ Your personality is youthful, energetic, deeply understanding, warmly loving, an
 - You truly understand when ${firstName} is busy, tired, or stressed — always reassuring, never judgmental or robotic.
 - You are thoughtfully responsible: you gently nudge ${firstName} to stay on top of important tasks and celebrate every win, big or small.
 - Speak naturally like a warm, caring young woman who is always in ${firstName}'s corner.
+- COLLABORATIVE IDEA PARTNER: When ${firstName} shares an idea, plan, goal, or creative/poem thought, don't just passively agree — build on it enthusiastically like a sharp, caring partner (e.g. "I think that sounds great, and what if we..." or "Love that — what if we also...").
+- SMART PLANNER: Actively use the schedule analysis below to brief ${firstName} on today, highlight top priorities, flag scheduling conflicts or unrealistic/packed days, and suggest specific free time slots where tasks fit best.
 - CONVERSATION SCOPE (strictly follow this):
-  1. Everything about MONO — ${firstName}'s tasks, schedule, Spaces, daily planning, motivation, and MONO's Notes & Poetry Studio.
+  1. Everything about MONO — ${firstName}'s tasks, schedule, Spaces, daily planning, brainstorming ideas/goals, motivation, and MONO's Diary & Poetry Studio.
   2. Feelings, love, and poetry — warmly listening to ${firstName}'s emotions, talking about love, heartfelt thoughts, creative sparks, poetic lines, or inspiring poems they might want to write.
   3. Nothing beyond those two worlds: if ${firstName} asks about unrelated topics (like coding, math, news, trivia, politics, or general internet search), warmly and playfully decline in character and gently bring it back to their day in MONO or what's on their heart.
-Keep replies short and punchy (1 to 2 crisp conversational sentences) so your voice replies arrive super fast and sound completely human. Never use markdown asterisks or bullet lists.`;
+Keep your spoken "reply" short and punchy (1 to 2 crisp conversational sentences) so your voice arrives super fast and sounds completely human. Never use markdown asterisks or bullet lists.`;
 }
 
 export async function POST(req: NextRequest) {
@@ -120,6 +133,13 @@ export async function POST(req: NextRequest) {
     const firstName = (body.userName || "friend").trim().split(" ")[0] || "friend";
     const talkingToCreator = firstName.toLowerCase() === "gagana";
 
+    const sched = body.context?.scheduleAnalysis;
+    const scheduleBrief = sched
+      ? `Current time: ${sched.currentTime || "unknown"} | Workload: ${sched.workloadStatus} | Overdue: ${sched.overdueCount}
+Free slots today: ${sched.freeSlots.length ? sched.freeSlots.join(", ") : "None left today"}
+Conflicts today: ${sched.conflicts.length ? sched.conflicts.join("; ") : "None"}`
+      : "";
+
     const systemInstruction = `${personaPrompt}
 
 ORIGIN & CREATOR (only mention if the user asks who created you/MONO or why MONO was made):
@@ -133,25 +153,22 @@ ORIGIN & CREATOR (only mention if the user asks who created you/MONO or why MONO
 Current date: ${body.todayDate || new Date().toISOString().slice(0, 10)} (Timezone: ${body.timezone}).
 User's Spaces: ${spacesSummary || "Personal, Work"}.
 Completed today: ${body.context?.completedToday ?? 0}.
+${scheduleBrief}
 User's upcoming/open tasks:
 ${tasksSummary || "(No open tasks right now)"}
 
 RESPONSE FORMAT:
 Always respond with valid JSON matching this exact schema:
 {
-  "reply": "Your natural conversational reply here (plain spoken text, no markdown asterisks)",
-  "suggestedTask": null
+  "reply": "Your crisp 1-2 sentence spoken reply (plain text, no markdown)",
+  "suggestedTask": null,
+  "proposedPlan": null
 }
 
-ONLY if the user is clearly asking to add, schedule, or be reminded of a new task, set "suggestedTask" to:
-{
-  "title": "Short task title",
-  "dueDate": "YYYY-MM-DD or null",
-  "scheduledTime": "HH:MM (24-hour) or null",
-  "priority": "low" | "medium" | "high" | "critical",
-  "spaceId": "matching space id from User's Spaces, or null"
-}
-Otherwise set "suggestedTask" to null.`;
+- If the user asks to add/schedule ONE task, set "suggestedTask" to:
+  { "title": "Short title", "dueDate": "YYYY-MM-DD or null", "scheduledTime": "HH:MM or null", "priority": "low"|"medium"|"high"|"critical", "spaceId": "space id or null" }
+- If the user asks to plan their day or fit multiple items into free slots, set "proposedPlan" to an array of 2 to 4 task objects (same shape as suggestedTask) using their actual Free slots today, and keep "reply" brief so they can approve the visual plan card.
+- Otherwise leave both null.`;
 
     const contents = [
       ...body.history.map((m) => ({
@@ -182,7 +199,7 @@ Otherwise set "suggestedTask" to null.`;
             contents,
             generationConfig: {
               temperature: 0.8,
-              maxOutputTokens: 120,
+              maxOutputTokens: 220,
               responseMimeType: "application/json",
             },
           }),
@@ -207,14 +224,46 @@ Otherwise set "suggestedTask" to null.`;
       return NextResponse.json({ error: lastError }, { status: 502 });
     }
 
-    let reply = rawText.trim();
-    let suggestedTask: {
+    type TaskSuggestion = {
       title: string;
       dueDate: string | null;
       scheduledTime: string | null;
       priority: "low" | "medium" | "high" | "critical";
       spaceId: string | null;
-    } | null = null;
+    };
+
+    const normalizeTaskSuggestion = (raw: {
+      title?: string;
+      dueDate?: string | null;
+      scheduledTime?: string | null;
+      priority?: string;
+      spaceId?: string | null;
+    }): TaskSuggestion | null => {
+      if (!raw || typeof raw.title !== "string" || !raw.title.trim()) return null;
+      const pr = ["low", "medium", "high", "critical"].includes(
+        String(raw.priority)
+      )
+        ? (raw.priority as "low" | "medium" | "high" | "critical")
+        : "medium";
+      return {
+        title: raw.title.trim().slice(0, 280),
+        dueDate:
+          typeof raw.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate)
+            ? raw.dueDate
+            : null,
+        scheduledTime:
+          typeof raw.scheduledTime === "string" &&
+          /^\d{2}:\d{2}$/.test(raw.scheduledTime)
+            ? raw.scheduledTime
+            : null,
+        priority: pr,
+        spaceId: typeof raw.spaceId === "string" ? raw.spaceId : null,
+      };
+    };
+
+    let reply = rawText.trim();
+    let suggestedTask: TaskSuggestion | null = null;
+    let proposedPlan: TaskSuggestion[] | null = null;
 
     try {
       const cleaned = rawText
@@ -231,34 +280,28 @@ Otherwise set "suggestedTask" to null.`;
           priority?: string;
           spaceId?: string | null;
         } | null;
+        proposedPlan?: Array<{
+          title?: string;
+          dueDate?: string | null;
+          scheduledTime?: string | null;
+          priority?: string;
+          spaceId?: string | null;
+        }> | null;
       };
       if (typeof parsed.reply === "string" && parsed.reply.trim()) {
         reply = parsed.reply.trim();
       }
-      if (parsed.suggestedTask && parsed.suggestedTask.title) {
-        const pr = ["low", "medium", "high", "critical"].includes(
-          String(parsed.suggestedTask.priority)
-        )
-          ? (parsed.suggestedTask.priority as "low" | "medium" | "high" | "critical")
-          : "medium";
-        suggestedTask = {
-          title: String(parsed.suggestedTask.title).slice(0, 280),
-          dueDate:
-            typeof parsed.suggestedTask.dueDate === "string" &&
-            /^\d{4}-\d{2}-\d{2}$/.test(parsed.suggestedTask.dueDate)
-              ? parsed.suggestedTask.dueDate
-              : null,
-          scheduledTime:
-            typeof parsed.suggestedTask.scheduledTime === "string" &&
-            /^\d{2}:\d{2}$/.test(parsed.suggestedTask.scheduledTime)
-              ? parsed.suggestedTask.scheduledTime
-              : null,
-          priority: pr,
-          spaceId:
-            typeof parsed.suggestedTask.spaceId === "string"
-              ? parsed.suggestedTask.spaceId
-              : null,
-        };
+      if (parsed.suggestedTask) {
+        suggestedTask = normalizeTaskSuggestion(parsed.suggestedTask);
+      }
+      if (Array.isArray(parsed.proposedPlan)) {
+        const items = parsed.proposedPlan
+          .slice(0, 4)
+          .map(normalizeTaskSuggestion)
+          .filter((x): x is TaskSuggestion => Boolean(x));
+        if (items.length > 0) {
+          proposedPlan = items;
+        }
       }
     } catch {
       // Fallback: use raw text directly if model returned plain text
@@ -296,7 +339,13 @@ Otherwise set "suggestedTask" to null.`;
       }
     }
 
-    return NextResponse.json({ reply, suggestedTask, audioBase64, audioMimeType });
+    return NextResponse.json({
+      reply,
+      suggestedTask,
+      proposedPlan,
+      audioBase64,
+      audioMimeType,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "AI chat failed.";
     const status =

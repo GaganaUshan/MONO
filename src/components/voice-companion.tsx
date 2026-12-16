@@ -93,6 +93,8 @@ interface ChatMessage {
   text: string;
   suggestedTask?: SuggestedTask | null;
   taskAdded?: boolean;
+  proposedPlan?: SuggestedTask[] | null;
+  planApproved?: boolean;
 }
 
 interface VoiceCompanionProps {
@@ -113,10 +115,10 @@ interface VoiceCompanionProps {
 }
 
 const QUICK_PROMPTS = [
-  "What's left for today?",
-  "Help me plan my day",
-  "Cheer me on!",
-  "Give me a poem title idea",
+  "Brief me on today",
+  "Any schedule conflicts?",
+  "Plan my free time today",
+  "I have an idea to brainstorm",
 ];
 
 // Flexible wake-word matcher: triggers on "Hey", "Hey Mino" (and phonetic variants), or "Mino"
@@ -557,9 +559,63 @@ export function VoiceCompanion({
 
   const taskContext = useMemo(() => {
     const today = todayKey();
+    const now = new Date();
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+    const fmtMins = (m: number) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+    const currentTime = fmtMins(nowMins);
+
     const active = tasks.filter((t) => !t.archived);
-    const openTasks = active
-      .filter((t) => t.status !== "completed")
+    const allOpen = active.filter((t) => t.status !== "completed");
+    const overdueCount = allOpen.filter((t) => isTaskOverdue(t)).length;
+
+    const todayOpen = allOpen.filter((t) => t.dueDate === today);
+    const timedToday = todayOpen
+      .filter((t) => t.scheduledTime && /^\d{2}:\d{2}$/.test(t.scheduledTime))
+      .map((t) => {
+        const [hh, mm] = (t.scheduledTime as string).split(":").map(Number);
+        const start = hh * 60 + mm;
+        return { title: t.title, time: t.scheduledTime as string, start, end: start + 45 };
+      })
+      .sort((a, b) => a.start - b.start);
+
+    const conflicts: string[] = [];
+    for (let i = 0; i < timedToday.length - 1; i++) {
+      const curr = timedToday[i];
+      const next = timedToday[i + 1];
+      if (next.start - curr.start < 30) {
+        conflicts.push(
+          `${curr.time} "${curr.title}" overlaps with ${next.time} "${next.title}"`
+        );
+      }
+    }
+
+    // Compute open >=45m daytime windows between max(08:00, now) and 21:00
+    const dayStart = Math.max(8 * 60, Math.ceil(nowMins / 15) * 15);
+    const dayEnd = 21 * 60;
+    const freeSlots: string[] = [];
+    let cursor = dayStart;
+    for (const blk of timedToday) {
+      if (blk.end <= cursor) continue;
+      if (blk.start - cursor >= 45 && cursor < dayEnd) {
+        freeSlots.push(`${fmtMins(cursor)}-${fmtMins(Math.min(blk.start, dayEnd))}`);
+      }
+      cursor = Math.max(cursor, blk.end);
+    }
+    if (dayEnd - cursor >= 45) {
+      freeSlots.push(`${fmtMins(cursor)}-${fmtMins(dayEnd)}`);
+    }
+
+    const workloadStatus: "light" | "balanced" | "packed" | "overloaded" =
+      conflicts.length > 0 || todayOpen.length >= 7 || overdueCount >= 4
+        ? "overloaded"
+        : todayOpen.length >= 5
+          ? "packed"
+          : todayOpen.length >= 2
+            ? "balanced"
+            : "light";
+
+    const openTasks = allOpen
       .slice(0, 20)
       .map((t) => ({
         title: t.title,
@@ -577,6 +633,13 @@ export function VoiceCompanion({
       spaces: spaces.map((s) => ({ id: s.id, name: s.name })),
       openTasks,
       completedToday,
+      scheduleAnalysis: {
+        currentTime,
+        freeSlots: freeSlots.slice(0, 6),
+        conflicts: conflicts.slice(0, 5),
+        workloadStatus,
+        overdueCount,
+      },
     };
   }, [tasks, spaces]);
 
@@ -624,6 +687,7 @@ export function VoiceCompanion({
         const data = (await res.json()) as {
           reply?: string;
           suggestedTask?: SuggestedTask | null;
+          proposedPlan?: SuggestedTask[] | null;
           audioBase64?: string | null;
           audioMimeType?: string | null;
           error?: string;
@@ -638,6 +702,10 @@ export function VoiceCompanion({
           role: "assistant",
           text: data.reply,
           suggestedTask: data.suggestedTask || null,
+          proposedPlan:
+            Array.isArray(data.proposedPlan) && data.proposedPlan.length > 0
+              ? data.proposedPlan
+              : null,
         };
         setMessages((prev) => [...prev, assistantMsg]);
         setThinking(false);
@@ -989,6 +1057,29 @@ export function VoiceCompanion({
     );
   };
 
+  const handleApproveProposedPlan = async (msg: ChatMessage) => {
+    if (!msg.proposedPlan || msg.proposedPlan.length === 0 || msg.planApproved) {
+      return;
+    }
+    for (const item of msg.proposedPlan) {
+      const targetSpace =
+        item.spaceId && spaces.some((s) => s.id === item.spaceId)
+          ? item.spaceId
+          : defaultSpaceId || spaces[0]?.id;
+      if (!targetSpace) continue;
+      await onAddTask({
+        title: item.title,
+        spaceId: targetSpace,
+        priority: item.priority || "medium",
+        dueDate: item.dueDate || todayKey(),
+        scheduledTime: item.scheduledTime || null,
+      });
+    }
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, planApproved: true } : m))
+    );
+  };
+
   return (
     <>
       {/* Floating Voice Companion Orb */}
@@ -1201,6 +1292,82 @@ export function VoiceCompanion({
                             </>
                           )}
                         </button>
+                      </div>
+                    )}
+
+                    {m.proposedPlan && m.proposedPlan.length > 0 && (
+                      <div
+                        className="ai-suggested-task"
+                        style={{
+                          flexDirection: "column",
+                          alignItems: "stretch",
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                          }}
+                        >
+                          <strong style={{ fontSize: 12 }}>
+                            Proposed plan ({m.proposedPlan.length} items)
+                          </strong>
+                          <button
+                            type="button"
+                            className={
+                              m.planApproved ? "btn-secondary" : "btn-primary-sm"
+                            }
+                            style={{ padding: "4px 10px", fontSize: 11.5 }}
+                            disabled={m.planApproved}
+                            onClick={() => handleApproveProposedPlan(m)}
+                          >
+                            {m.planApproved ? (
+                              <>
+                                <Check size={12} />
+                                Approved
+                              </>
+                            ) : (
+                              <>
+                                <Plus size={12} />
+                                Approve plan
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <div style={{ display: "grid", gap: 5 }}>
+                          {m.proposedPlan.map((item, idx) => (
+                            <div
+                              key={`${m.id}_plan_${idx}`}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 8,
+                                fontSize: 12,
+                                paddingTop: idx > 0 ? 4 : 0,
+                                borderTop:
+                                  idx > 0 ? "1px solid var(--line)" : "none",
+                              }}
+                            >
+                              <span style={{ fontWeight: 500, minWidth: 0 }}>
+                                {item.title}
+                              </span>
+                              <span
+                                className="muted"
+                                style={{
+                                  fontSize: 11,
+                                  whiteSpace: "nowrap",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {item.scheduledTime || item.dueDate || "Today"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
