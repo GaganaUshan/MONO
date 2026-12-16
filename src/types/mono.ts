@@ -96,6 +96,21 @@ export interface Task {
   completedAt?: unknown;
 }
 
+export interface LifeGoalMilestone {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface LifeGoal {
+  id: string;
+  title: string;
+  spaceId: string;
+  targetDate?: string | null;
+  milestones: LifeGoalMilestone[];
+  createdAt: string;
+}
+
 export interface UserPreferences {
   theme: ThemeMode;
   accentColor?: string;
@@ -117,6 +132,7 @@ export interface UserPreferences {
   aiAutoSpeak?: boolean;
   aiWakeWordEnabled?: boolean;
   aiVoiceSpeed?: "fast" | "natural";
+  lifeGoals?: LifeGoal[];
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 

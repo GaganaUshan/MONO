@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { type User } from "firebase/auth";
 import {
   BookOpen,
+  CalendarDays,
   Check,
   Feather,
   Inbox,
@@ -14,6 +15,7 @@ import {
   Plus,
   Search,
   Share2,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -56,6 +58,16 @@ const FONTS: Array<{ id: NoteFont; label: string }> = [
   { id: "mono", label: "Typewriter" },
 ];
 
+const WRITING_PROMPTS = [
+  "What small moment today made you pause and smile?",
+  "If tonight had a color and a quiet melody, what would it feel like?",
+  "Write three honest lines to the version of yourself one year from now.",
+  "What is one thing you're quietly grateful for today?",
+  "Describe a memory that still feels warm whenever it crosses your mind.",
+  "What weight are you ready to set down before tomorrow begins?",
+  "Write two poetic lines about someone or something that brings you peace.",
+];
+
 export function NotesInboxView({
   user,
   photoURL,
@@ -86,6 +98,7 @@ export function NotesInboxView({
   const [noteQuery, setNoteQuery] = useState("");
   const [focusMode, setFocusMode] = useState(false);
   const [shareNote, setShareNote] = useState<Note | null>(null);
+  const [promptIdx, setPromptIdx] = useState<number | null>(null);
 
   // Active editor state
   const [draftTitle, setDraftTitle] = useState("");
@@ -196,7 +209,10 @@ export function NotesInboxView({
     }, 650);
   };
 
-  const handleCreateNote = async (presetVibe: NoteVibe = "note") => {
+  const handleCreateNote = async (
+    presetVibe: NoteVibe = "note",
+    initialTitle = ""
+  ) => {
     try {
       const token = await user.getIdToken();
       const res = await fetch("/api/notes", {
@@ -206,10 +222,15 @@ export function NotesInboxView({
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          title: "",
+          title: initialTitle,
           content: "",
           vibe: presetVibe,
-          font: presetVibe === "poem" || presetVibe === "quote" ? "serif" : "sans",
+          font:
+            presetVibe === "poem" ||
+            presetVibe === "quote" ||
+            presetVibe === "journal"
+              ? "serif"
+              : "sans",
           pinned: false,
         }),
       });
@@ -225,6 +246,27 @@ export function NotesInboxView({
         err instanceof Error ? err.message : "Could not create note."
       );
     }
+  };
+
+  const handleOpenTodaysDiary = async () => {
+    const todayLabel = new Date().toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+    const existing = notes.find(
+      (n) =>
+        n.vibe === "journal" &&
+        n.title.trim().toLowerCase() === todayLabel.toLowerCase()
+    );
+    if (existing) {
+      setVibeFilter("all");
+      selectNote(existing);
+      onToast("success", `Opened today's diary (${todayLabel}).`);
+      return;
+    }
+    setVibeFilter("all");
+    await handleCreateNote("journal", todayLabel);
   };
 
   const handleDeleteNote = async (note: Note) => {
@@ -319,6 +361,15 @@ export function NotesInboxView({
 
         {section === "notes" && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleOpenTodaysDiary}
+              title="Open or start today's dated diary entry"
+            >
+              <CalendarDays size={13} />
+              Today&apos;s entry
+            </button>
             <button
               type="button"
               className="btn-secondary"
@@ -534,6 +585,20 @@ export function NotesInboxView({
                     <button
                       type="button"
                       className="btn-icon"
+                      title="Spark a diary or poetry prompt"
+                      onClick={() =>
+                        setPromptIdx((prev) =>
+                          prev === null
+                            ? Math.floor(Math.random() * WRITING_PROMPTS.length)
+                            : (prev + 1) % WRITING_PROMPTS.length
+                        )
+                      }
+                    >
+                      <Sparkles size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon"
                       title="Delete note"
                       onClick={() => handleDeleteNote(activeNote)}
                     >
@@ -541,6 +606,78 @@ export function NotesInboxView({
                     </button>
                   </div>
                 </div>
+
+                {promptIdx !== null && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      padding: "8px 12px",
+                      marginBottom: 10,
+                      borderRadius: 10,
+                      border: "1px solid var(--accent-border)",
+                      background: "var(--accent-dim)",
+                      fontSize: 12.5,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span style={{ color: "var(--text)", flex: 1, minWidth: 180 }}>
+                      <Sparkles
+                        size={12}
+                        style={{
+                          display: "inline",
+                          marginRight: 6,
+                          color: "var(--accent-text)",
+                        }}
+                      />
+                      {WRITING_PROMPTS[promptIdx]}
+                    </span>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: "4px 8px", fontSize: 11 }}
+                        onClick={() => {
+                          const p = WRITING_PROMPTS[promptIdx];
+                          const nextContent = draftContent.trim()
+                            ? `${draftContent.trim()}\n\n${p}\n`
+                            : `${p}\n\n`;
+                          setDraftContent(nextContent);
+                          scheduleAutoSave(activeNote.id, {
+                            title: draftTitle,
+                            content: nextContent,
+                            vibe: draftVibe,
+                            font: draftFont,
+                          });
+                          setPromptIdx(null);
+                        }}
+                      >
+                        Insert
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: "4px 8px", fontSize: 11 }}
+                        onClick={() =>
+                          setPromptIdx((promptIdx + 1) % WRITING_PROMPTS.length)
+                        }
+                      >
+                        Next
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        style={{ width: 24, height: 24 }}
+                        onClick={() => setPromptIdx(null)}
+                        aria-label="Dismiss prompt"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <input
                   className={`notes-title-input font-${draftFont}`}

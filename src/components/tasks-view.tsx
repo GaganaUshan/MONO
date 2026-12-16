@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Columns3,
   Flame,
   ListTodo,
   PlayCircle,
@@ -26,11 +27,13 @@ import {
   TASK_PRIORITIES,
   Task,
   TaskPriority,
+  TaskStatus,
 } from "@/types/mono";
 import { TaskRow } from "./task-row";
 
 export type TasksTab =
   | "upcoming"
+  | "board"
   | "priority"
   | "overdue"
   | "ongoing"
@@ -53,6 +56,7 @@ interface TasksViewProps {
     deadline?: string | null;
   }) => Promise<void>;
   onToggleTask: (task: Task) => void;
+  onChangeStatus?: (task: Task, status: TaskStatus) => Promise<void>;
   onEditTask: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
   onToggleStar?: (task: Task) => void;
@@ -115,6 +119,7 @@ export function TasksView({
   initialTab = "upcoming",
   onAddTask,
   onToggleTask,
+  onChangeStatus,
   onEditTask,
   onDeleteTask,
   onToggleStar,
@@ -124,6 +129,10 @@ export function TasksView({
   const tomorrow = addDaysKey(today, 1);
 
   const [tab, setTab] = useState<TasksTab>(initialTab);
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dropCol, setDropCol] = useState<"todo" | "in_progress" | "completed" | null>(
+    null
+  );
   const [showCompletedInGrouped, setShowCompletedInGrouped] = useState(false);
   const [queryText, setQueryText] = useState("");
   const [dateFilter, setDateFilter] = useState("");
@@ -275,12 +284,27 @@ export function TasksView({
     count?: number;
   }> = [
     { id: "upcoming", label: "Upcoming", icon: Clock, count: counts.open },
+    { id: "board", label: "Board", icon: Columns3 },
     { id: "priority", label: "By Priority", icon: Flame },
     { id: "overdue", label: "Overdue", icon: AlertTriangle, count: counts.overdue },
     { id: "ongoing", label: "Ongoing", icon: PlayCircle, count: counts.ongoing },
     { id: "completed", label: "Completed", icon: CheckCircle2, count: counts.completed },
     { id: "all", label: "All", icon: ListTodo, count: counts.all },
   ];
+
+  const moveToBoardCol = async (
+    task: Task,
+    col: "todo" | "in_progress" | "completed"
+  ) => {
+    const nextStatus: TaskStatus =
+      col === "todo" ? (task.dueDate ? "scheduled" : "upcoming") : col;
+    if (task.status === nextStatus) return;
+    if (onChangeStatus) {
+      await onChangeStatus(task, nextStatus);
+    } else if (col === "completed" || task.status === "completed") {
+      onToggleTask(task);
+    }
+  };
 
   return (
     <div style={{ display: "grid", gap: 16, marginTop: 18 }}>
@@ -447,6 +471,138 @@ export function TasksView({
           )}
         </div>
       </div>
+
+      {/* TAB: KANBAN BOARD */}
+      {tab === "board" && (() => {
+        const todoTasks = sortUpcomingFirst(
+          filtered.filter(
+            (t) => t.status === "upcoming" || t.status === "scheduled"
+          ),
+          today
+        );
+        const cols: Array<{
+          id: "todo" | "in_progress" | "completed";
+          label: string;
+          items: Task[];
+        }> = [
+          { id: "todo", label: "To Do", items: todoTasks },
+          { id: "in_progress", label: "In Progress", items: ongoingList },
+          { id: "completed", label: "Completed", items: completedList.slice(0, 25) },
+        ];
+        return (
+          <div className="kanban-board">
+            {cols.map((col) => (
+              <div
+                key={col.id}
+                className={`kanban-col ${dropCol === col.id ? "is-drop-target" : ""}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dropCol !== col.id) setDropCol(col.id);
+                }}
+                onDragLeave={() => {
+                  if (dropCol === col.id) setDropCol(null);
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  const id = e.dataTransfer.getData("text/plain") || dragTaskId;
+                  setDropCol(null);
+                  setDragTaskId(null);
+                  const found = filtered.find((t) => t.id === id);
+                  if (found) await moveToBoardCol(found, col.id);
+                }}
+              >
+                <div className="kanban-col-head">
+                  <strong>{col.label}</strong>
+                  <span className="count-chip">{col.items.length}</span>
+                </div>
+                <div className="kanban-col-body">
+                  {col.items.length === 0 ? (
+                    <div className="kanban-empty muted">
+                      Drop tasks here
+                    </div>
+                  ) : (
+                    col.items.map((t) => {
+                      const sp = spaces.find((s) => s.id === t.spaceId);
+                      const overdue = isTaskOverdue(t);
+                      return (
+                        <div
+                          key={t.id}
+                          className={`kanban-card ${
+                            t.status === "completed" ? "is-done" : ""
+                          }`}
+                          draggable
+                          onDragStart={(e) => {
+                            setDragTaskId(t.id);
+                            e.dataTransfer.setData("text/plain", t.id);
+                          }}
+                          onDragEnd={() => {
+                            setDragTaskId(null);
+                            setDropCol(null);
+                          }}
+                          onClick={() => onEditTask(t)}
+                        >
+                          <div className="kanban-card-title">{t.title}</div>
+                          <div className="kanban-card-meta">
+                            <span className={`pill priority-${t.priority}`}>
+                              {PRIORITY_LABELS[t.priority]}
+                            </span>
+                            {sp && <span className="muted">{sp.name}</span>}
+                            {t.dueDate && (
+                              <span
+                                style={{
+                                  color: overdue ? "var(--danger)" : "var(--muted)",
+                                }}
+                              >
+                                {t.dueDate === today ? "Today" : t.dueDate}
+                                {t.scheduledTime ? ` · ${t.scheduledTime}` : ""}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className="kanban-card-actions"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {col.id !== "todo" && (
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ padding: "3px 7px", fontSize: 10.5 }}
+                                onClick={() => moveToBoardCol(t, "todo")}
+                              >
+                                To Do
+                              </button>
+                            )}
+                            {col.id !== "in_progress" && (
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ padding: "3px 7px", fontSize: 10.5 }}
+                                onClick={() => moveToBoardCol(t, "in_progress")}
+                              >
+                                Start
+                              </button>
+                            )}
+                            {col.id !== "completed" && (
+                              <button
+                                type="button"
+                                className="btn-primary-sm"
+                                style={{ padding: "3px 8px", fontSize: 10.5 }}
+                                onClick={() => moveToBoardCol(t, "completed")}
+                              >
+                                Done
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* TAB: UPCOMING (Grouped by Date Buckets) */}
       {tab === "upcoming" && (

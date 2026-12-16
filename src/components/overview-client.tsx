@@ -671,6 +671,19 @@ export function OverviewClient() {
     }
   };
 
+  const handleChangeTaskStatus = async (task: Task, status: TaskStatus) => {
+    if (!user) return;
+    try {
+      await updateDoc(doc(db, "users", user.uid, "tasks", task.id), {
+        status,
+        completedAt: status === "completed" ? serverTimestamp() : null,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      showToast("error", formatFirebaseError(err));
+    }
+  };
+
   const handleSaveTask = async (
     taskId: string,
     updates: {
@@ -1772,6 +1785,7 @@ export function OverviewClient() {
               }
             }}
             onToggleTask={handleToggleTask}
+            onChangeStatus={handleChangeTaskStatus}
             onEditTask={setEditingTask}
             onDeleteTask={handleDeleteTask}
             onToggleStar={handleToggleStar}
@@ -1784,6 +1798,7 @@ export function OverviewClient() {
           <SpacesView
             spaces={spaces}
             tasks={filteredTasks}
+            lifeGoals={preferences.lifeGoals || []}
             selectedSpaceId={selectedSpaceId}
             googleAccounts={googleStatus?.accounts || []}
             syncingCalendar={syncingCalendar}
@@ -1791,6 +1806,22 @@ export function OverviewClient() {
             onCreateSpace={handleCreateSpace}
             onRenameSpace={handleRenameSpace}
             onDeleteSpace={handleDeleteSpace}
+            onUpdateLifeGoals={(nextGoals) =>
+              updatePreferences({ lifeGoals: nextGoals })
+            }
+            onAddTaskFromGoal={async (title, spaceId) => {
+              try {
+                await createTask({
+                  title,
+                  spaceId,
+                  priority: preferences.defaultPriority,
+                  dueDate: todayKey(),
+                });
+                showToast("success", `Added "${title}" to Tasks.`);
+              } catch (err) {
+                showToast("error", formatFirebaseError(err));
+              }
+            }}
             onConnectGoogleForSpace={handleConnectGoogleForSpace}
             onSyncGoogleAccount={handleQuickCalendarSync}
             onToggleTask={handleToggleTask}

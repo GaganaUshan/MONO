@@ -4429,3 +4429,111 @@ a:focus-visible {
     animation: sheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 }
+
+
+/* ---------- Kanban Board View (Tasks) ---------- */
+.kanban-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.kanban-col {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 260px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.kanban-col.is-drop-target {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.kanban-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.kanban-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 62vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.kanban-empty {
+  padding: 24px 10px;
+  text-align: center;
+  font-size: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+.kanban-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 7px;
+  cursor: grab;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.kanban-card:hover {
+  border-color: var(--accent-border);
+  transform: translateY(-1px);
+}
+
+.kanban-card.is-done {
+  opacity: 0.72;
+}
+
+.kanban-card.is-done .kanban-card-title {
+  text-decoration: line-through;
+}
+
+.kanban-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.kanban-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.kanban-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 900px) {
+  .kanban-board {
+    grid-template-columns: 1fr;
+  }
+  .kanban-col-body {
+    max-height: none;
+  }
+}

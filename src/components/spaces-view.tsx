@@ -6,15 +6,18 @@ import {
   Check,
   FolderKanban,
   Link2,
+  ListPlus,
   Pencil,
   Plus,
   RefreshCw,
+  Target,
   Trash2,
   X,
 } from "lucide-react";
 import { todayKey } from "@/lib/date-utils";
 import {
   GoogleAccountStatus,
+  LifeGoal,
   Space,
   Task,
   spaceInputSchema,
@@ -24,6 +27,7 @@ import { TaskRow } from "./task-row";
 interface SpacesViewProps {
   spaces: Space[];
   tasks: Task[];
+  lifeGoals?: LifeGoal[];
   selectedSpaceId: string | null;
   googleAccounts?: GoogleAccountStatus[];
   syncingCalendar?: boolean;
@@ -34,6 +38,8 @@ interface SpacesViewProps {
     space: Space,
     action: { mode: "move"; targetSpaceId: string } | { mode: "delete" }
   ) => Promise<void>;
+  onUpdateLifeGoals?: (goals: LifeGoal[]) => Promise<void>;
+  onAddTaskFromGoal?: (title: string, spaceId: string) => Promise<void>;
   onConnectGoogleForSpace?: (spaceId: string) => Promise<void>;
   onSyncGoogleAccount?: (accountId: string, label: string) => Promise<void>;
   onToggleTask: (task: Task) => void;
@@ -44,6 +50,7 @@ interface SpacesViewProps {
 export function SpacesView({
   spaces,
   tasks,
+  lifeGoals = [],
   selectedSpaceId,
   googleAccounts = [],
   syncingCalendar = false,
@@ -51,14 +58,24 @@ export function SpacesView({
   onCreateSpace,
   onRenameSpace,
   onDeleteSpace,
+  onUpdateLifeGoals,
+  onAddTaskFromGoal,
   onConnectGoogleForSpace,
   onSyncGoogleAccount,
   onToggleTask,
   onEditTask,
   onDeleteTask,
 }: SpacesViewProps) {
+  const [section, setSection] = useState<"spaces" | "goals">("spaces");
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [goalTitle, setGoalTitle] = useState("");
+  const [goalSpaceId, setGoalSpaceId] = useState(spaces[0]?.id || "");
+  const [goalTargetDate, setGoalTargetDate] = useState("");
+  const [goalSpaceFilter, setGoalSpaceFilter] = useState("all");
+  const [milestoneDrafts, setMilestoneDrafts] = useState<Record<string, string>>(
+    {}
+  );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Space | null>(null);
@@ -162,8 +179,351 @@ export function SpacesView({
     });
   }, [activeSpace, tasks, showCompleted, today]);
 
+  const handleCreateGoal = async (e: FormEvent) => {
+    e.preventDefault();
+    const title = goalTitle.trim();
+    const targetSpace = goalSpaceId || spaces[0]?.id || "";
+    if (!title || !targetSpace || !onUpdateLifeGoals) return;
+    const nextGoal: LifeGoal = {
+      id: `goal_${Date.now()}`,
+      title: title.slice(0, 140),
+      spaceId: targetSpace,
+      targetDate: goalTargetDate || null,
+      milestones: [],
+      createdAt: new Date().toISOString(),
+    };
+    await onUpdateLifeGoals([nextGoal, ...lifeGoals]);
+    setGoalTitle("");
+    setGoalTargetDate("");
+  };
+
+  const handleAddMilestone = async (goalId: string) => {
+    const text = (milestoneDrafts[goalId] || "").trim();
+    if (!text || !onUpdateLifeGoals) return;
+    const next = lifeGoals.map((g) =>
+      g.id === goalId
+        ? {
+            ...g,
+            milestones: [
+              ...g.milestones,
+              { id: `ms_${Date.now()}`, title: text.slice(0, 140), done: false },
+            ],
+          }
+        : g
+    );
+    await onUpdateLifeGoals(next);
+    setMilestoneDrafts((prev) => ({ ...prev, [goalId]: "" }));
+  };
+
+  const handleToggleMilestone = async (goalId: string, msId: string) => {
+    if (!onUpdateLifeGoals) return;
+    const next = lifeGoals.map((g) =>
+      g.id === goalId
+        ? {
+            ...g,
+            milestones: g.milestones.map((m) =>
+              m.id === msId ? { ...m, done: !m.done } : m
+            ),
+          }
+        : g
+    );
+    await onUpdateLifeGoals(next);
+  };
+
+  const handleDeleteGoal = async (goalId: string) => {
+    if (!onUpdateLifeGoals) return;
+    await onUpdateLifeGoals(lifeGoals.filter((g) => g.id !== goalId));
+  };
+
+  const visibleGoals = useMemo(
+    () =>
+      goalSpaceFilter === "all"
+        ? lifeGoals
+        : lifeGoals.filter((g) => g.spaceId === goalSpaceFilter),
+    [lifeGoals, goalSpaceFilter]
+  );
+
   return (
     <div style={{ display: "grid", gap: 20, marginTop: 22 }}>
+      {/* Section Switcher: Spaces vs Life Planning Goals */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          flexWrap: "wrap",
+        }}
+      >
+        <div className="segmented">
+          <button
+            type="button"
+            className={section === "spaces" ? "active" : ""}
+            onClick={() => setSection("spaces")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <FolderKanban size={13} />
+            <span>Spaces</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, opacity: 0.75 }}>
+              {spaces.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={section === "goals" ? "active" : ""}
+            onClick={() => setSection("goals")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <Target size={13} />
+            <span>Life Goals</span>
+            {lifeGoals.length > 0 && (
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, opacity: 0.75 }}>
+                {lifeGoals.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {section === "goals" && (
+          <select
+            className="select-pill"
+            value={goalSpaceFilter}
+            onChange={(e) => setGoalSpaceFilter(e.target.value)}
+            aria-label="Filter goals by space"
+          >
+            <option value="all">All life areas</option>
+            {spaces.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {section === "goals" && (
+        <>
+          <div className="panel">
+            <div className="panel-header">
+              <h2>
+                <Target size={16} style={{ color: "var(--accent)" }} />
+                Add a Life Goal
+              </h2>
+            </div>
+            <form onSubmit={handleCreateGoal} style={{ display: "grid", gap: 10 }}>
+              <div className="quick-add-main">
+                <input
+                  value={goalTitle}
+                  onChange={(e) => setGoalTitle(e.target.value)}
+                  placeholder="e.g., Finish poetry collection, Complete certification, 3x weekly workouts…"
+                  maxLength={140}
+                />
+                <button
+                  type="submit"
+                  className="btn-primary-sm"
+                  disabled={!goalTitle.trim() || !spaces.length}
+                >
+                  <Plus size={15} />
+                  Add goal
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <select
+                  className="select-pill"
+                  value={goalSpaceId || spaces[0]?.id || ""}
+                  onChange={(e) => setGoalSpaceId(e.target.value)}
+                >
+                  {spaces.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <label className="date-field-pill">
+                  <Calendar size={12} />
+                  <span>Target</span>
+                  <input
+                    type="date"
+                    value={goalTargetDate}
+                    onChange={(e) => setGoalTargetDate(e.target.value)}
+                  />
+                </label>
+              </div>
+            </form>
+          </div>
+
+          {visibleGoals.length === 0 ? (
+            <div className="panel">
+              <div className="empty-state">
+                No life goals yet. Add a big-picture goal for Career, Personal,
+                Fitness, or Creative above and break it into milestones.
+              </div>
+            </div>
+          ) : (
+            <div className="spaces-grid">
+              {visibleGoals.map((goal) => {
+                const sp = spaces.find((s) => s.id === goal.spaceId);
+                const total = goal.milestones.length;
+                const done = goal.milestones.filter((m) => m.done).length;
+                const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+                return (
+                  <div
+                    key={goal.id}
+                    className="panel"
+                    style={{ display: "grid", gap: 10, alignContent: "start" }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <strong style={{ fontSize: 14.5, display: "block" }}>
+                          {goal.title}
+                        </strong>
+                        <span className="muted" style={{ fontSize: 11.5 }}>
+                          {sp?.name || "Life"}
+                          {goal.targetDate ? ` · Target ${goal.targetDate}` : ""}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        {onAddTaskFromGoal && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            title="Create a scheduled task from this goal"
+                            onClick={() =>
+                              onAddTaskFromGoal(goal.title, goal.spaceId)
+                            }
+                          >
+                            <ListPlus size={14} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="Delete goal"
+                          onClick={() => handleDeleteGoal(goal.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Progress bar */}
+                    <div style={{ display: "grid", gap: 4 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <span className="muted">
+                          {total > 0
+                            ? `${done} of ${total} milestones`
+                            : "Add milestones to track progress"}
+                        </span>
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            color: "var(--accent-text)",
+                          }}
+                        >
+                          {pct}%
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          height: 6,
+                          borderRadius: 999,
+                          background: "var(--bg-elevated)",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: "100%",
+                            background: "var(--accent)",
+                            transition: "width 0.2s ease",
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Milestones list */}
+                    {goal.milestones.length > 0 && (
+                      <div style={{ display: "grid", gap: 6 }}>
+                        {goal.milestones.map((ms) => (
+                          <label
+                            key={ms.id}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                              fontSize: 12.5,
+                              cursor: "pointer",
+                              opacity: ms.done ? 0.65 : 1,
+                              textDecoration: ms.done ? "line-through" : "none",
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={ms.done}
+                              onChange={() =>
+                                handleToggleMilestone(goal.id, ms.id)
+                              }
+                            />
+                            <span>{ms.title}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Inline add milestone */}
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleAddMilestone(goal.id);
+                      }}
+                      style={{ display: "flex", gap: 6 }}
+                    >
+                      <input
+                        className="input"
+                        style={{ padding: "6px 10px", fontSize: 12 }}
+                        value={milestoneDrafts[goal.id] || ""}
+                        onChange={(e) =>
+                          setMilestoneDrafts((prev) => ({
+                            ...prev,
+                            [goal.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Add milestone…"
+                        maxLength={140}
+                      />
+                      <button
+                        type="submit"
+                        className="btn-secondary"
+                        style={{ padding: "6px 10px", fontSize: 12 }}
+                        disabled={!(milestoneDrafts[goal.id] || "").trim()}
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </form>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {section === "spaces" && (
+        <>
       <div className="panel">
         <div className="panel-header">
           <h2>
@@ -497,6 +857,8 @@ export function SpacesView({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
