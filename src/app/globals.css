@@ -3677,14 +3677,9 @@ a:focus-visible {
 }
 
 .mobile-bottom-btn.active .mobile-bottom-icon {
-  background: var(--accent);
-  color: var(--accent-ink);
-  box-shadow: 0 4px 14px var(--accent-glow);
-}
-
-.mobile-bottom-btn.active span:last-child {
-  color: var(--text);
-  font-weight: 700;
+  background: transparent;
+  color: var(--accent-text);
+  box-shadow: none;
 }
 
 .mobile-drawer-backdrop {
