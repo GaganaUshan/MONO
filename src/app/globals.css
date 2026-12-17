@@ -3854,6 +3854,10 @@ a:focus-visible {
 
   /* Floating Frosted Glass Bottom Dock */
   .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    z-index: 42;
     left: 14px;
     right: 14px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
