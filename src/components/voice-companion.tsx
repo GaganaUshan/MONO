@@ -19,7 +19,7 @@ import {
 import { isTaskOverdue, todayKey } from "@/lib/date-utils";
 import { Space, Task, TaskPriority, UserPreferences } from "@/types/mono";
 
-function MinoFaceIcon({ size = 22 }: { size?: number }) {
+export function MinoFaceIcon({ size = 22 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -104,6 +104,7 @@ interface VoiceCompanionProps {
   spaces: Space[];
   defaultSpaceId: string;
   autoOpen?: boolean;
+  openSignal?: number;
   onAddTask: (payload: {
     title: string;
     spaceId: string;
@@ -225,6 +226,7 @@ export function VoiceCompanion({
   spaces,
   defaultSpaceId,
   autoOpen,
+  openSignal,
   onAddTask,
   onUpdatePreferences,
 }: VoiceCompanionProps) {
@@ -366,6 +368,13 @@ export function VoiceCompanion({
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    if (openSignal && openSignal > 0) {
+      unlockMobileAudio();
+      setOpen(true);
+    }
+  }, [openSignal, unlockMobileAudio]);
 
   const stopSpeaking = useCallback(() => {
     if (audioRef.current) {

@@ -3854,28 +3854,68 @@ a:focus-visible {
 
   /* Floating Frosted Glass Bottom Dock */
   .mobile-bottom-nav {
-    left: 12px;
-    right: 12px;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: 14px;
+    right: 14px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     border: 1px solid var(--line-strong);
-    border-radius: 22px;
-    background: rgba(18, 18, 18, 0.88);
-    backdrop-filter: blur(18px);
+    border-radius: 26px;
+    background: rgba(16, 16, 16, 0.9);
+    backdrop-filter: blur(20px);
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
-    padding: 6px 6px;
+    padding: 7px 10px;
+    align-items: center;
   }
 
   :root[data-theme="light"] .mobile-bottom-nav {
-    background: rgba(255, 255, 255, 0.9);
+    background: rgba(255, 255, 255, 0.94);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
   }
 
   .mobile-bottom-btn {
-    gap: 4px;
-    font-size: 10.5px;
-    font-weight: 500;
-    padding: 4px 2px;
+    position: relative;
+    height: 44px;
+    padding: 0;
+    display: grid;
+    place-items: center;
     color: var(--muted);
+    transition: color 0.15s ease, transform 0.12s ease;
+  }
+
+  .mobile-bottom-btn:active {
+    transform: scale(0.92);
+  }
+
+  .mobile-bottom-btn.active {
+    color: var(--accent-text);
+  }
+
+  .mobile-bottom-btn.active::after {
+    content: "";
+    position: absolute;
+    bottom: 4px;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent-glow);
+  }
+
+  .mobile-dock-add-btn {
+    width: 46px;
+    height: 46px;
+    margin: 0 auto;
+    border-radius: 999px;
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-ink);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 6px 20px var(--accent-glow), 0 4px 12px rgba(0, 0, 0, 0.35);
+    transition: transform 0.14s ease, filter 0.14s ease;
+  }
+
+  .mobile-dock-add-btn:active {
+    transform: scale(0.92);
   }
 
   .pwa-install-banner {
@@ -4405,14 +4445,9 @@ a:focus-visible {
 }
 
 @media (max-width: 820px) {
+  /* On mobile, Mino lives cleanly in slot 5 of the bottom dock */
   .ai-fab {
-    right: 14px;
-    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
-    padding: 11px 13px;
-  }
-
-  .ai-fab-label {
-    display: none;
+    display: none !important;
   }
 
   .ai-panel-backdrop {

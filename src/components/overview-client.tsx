@@ -33,6 +33,7 @@ import {
   Feather,
   FolderKanban,
   HelpCircle,
+  Home,
   Inbox,
   LayoutDashboard,
   ListTodo,
@@ -92,7 +93,7 @@ import { SpacesView } from "./spaces-view";
 import { TaskDrawer } from "./task-drawer";
 import { TaskRow } from "./task-row";
 import { TasksTab, TasksView } from "./tasks-view";
-import { VoiceCompanion } from "./voice-companion";
+import { MinoFaceIcon, VoiceCompanion } from "./voice-companion";
 
 interface ToastState {
   type: "success" | "error";
@@ -141,6 +142,9 @@ export function OverviewClient() {
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [forceOnboarding, setForceOnboarding] = useState(false);
   const [autoOpenMino, setAutoOpenMino] = useState(false);
+  const [minoOpenSignal, setMinoOpenSignal] = useState(0);
+  const [mobileAddOpen, setMobileAddOpen] = useState(false);
+  const [mobileAddTime, setMobileAddTime] = useState("");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [preferences, setPreferences] =
     useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -1245,6 +1249,24 @@ export function OverviewClient() {
           <div className="mobile-topbar-actions">
             <button
               type="button"
+              className="mobile-icon-btn"
+              style={
+                activeView === "inbox"
+                  ? { color: "var(--accent-text)", borderColor: "var(--accent-border)" }
+                  : undefined
+              }
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setActiveView("inbox");
+              }}
+              aria-label="Open Diary and Notes"
+              title="Diary & Notes"
+            >
+              <Feather size={18} strokeWidth={activeView === "inbox" ? 2.2 : 1.85} />
+            </button>
+
+            <button
+              type="button"
               className={`mobile-icon-btn ${
                 pendingSyncCount > 0 ? "needs-sync" : ""
               }`}
@@ -1891,55 +1913,242 @@ export function OverviewClient() {
         )}
       </section>
 
-      {/* Mobile Floating Glass Bottom Dock */}
+      {/* Mobile Sleek 5-Icon Bottom Navigation Dock */}
       <nav className="mobile-bottom-nav no-print" aria-label="Primary mobile navigation">
-        {MOBILE_PRIMARY_NAV.map((navId) => {
-          const item = NAV_ITEMS.find((i) => i.id === navId);
-          if (!item) return null;
-          const Icon = item.icon;
-          const isActive = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`mobile-bottom-btn ${isActive ? "active" : ""}`}
-              onClick={() => {
-                setMobileMoreOpen(false);
-                setActiveView(item.id);
-              }}
-            >
-              <span className="mobile-bottom-icon">
-                <Icon size={20} strokeWidth={isActive ? 2.3 : 1.75} />
-              </span>
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          className={`mobile-bottom-btn ${activeView === "overview" ? "active" : ""}`}
+          onClick={() => {
+            setMobileMoreOpen(false);
+            setActiveView("overview");
+          }}
+          aria-label="Overview"
+          title="Overview"
+        >
+          <span className="mobile-bottom-icon">
+            <Home size={21} strokeWidth={activeView === "overview" ? 2.3 : 1.8} />
+          </span>
+        </button>
 
         <button
           type="button"
-          className={`mobile-bottom-btn ${
-            mobileMoreOpen || MOBILE_MORE_VIEWS.includes(activeView)
-              ? "active"
-              : ""
-          }`}
-          onClick={() => setMobileMoreOpen((o) => !o)}
-          aria-expanded={mobileMoreOpen}
-          aria-label="More navigation"
+          className={`mobile-bottom-btn ${activeView === "tasks" ? "active" : ""}`}
+          onClick={() => {
+            setMobileMoreOpen(false);
+            setActiveView("tasks");
+          }}
+          aria-label="Tasks"
+          title="Tasks"
         >
           <span className="mobile-bottom-icon">
-            <Menu
-              size={20}
-              strokeWidth={
-                mobileMoreOpen || MOBILE_MORE_VIEWS.includes(activeView)
-                  ? 2.3
-                  : 1.75
-              }
-            />
+            <ListTodo size={21} strokeWidth={activeView === "tasks" ? 2.3 : 1.8} />
           </span>
-          <span>More</span>
+        </button>
+
+        <button
+          type="button"
+          className="mobile-dock-add-btn"
+          onClick={() => {
+            setMobileMoreOpen(false);
+            setMobileAddTime("");
+            setMobileAddOpen(true);
+          }}
+          aria-label="Quick add task"
+          title="Quick add task"
+        >
+          <Plus size={24} strokeWidth={2.6} />
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-bottom-btn ${activeView === "calendar" ? "active" : ""}`}
+          onClick={() => {
+            setMobileMoreOpen(false);
+            setActiveView("calendar");
+          }}
+          aria-label="Calendar"
+          title="Calendar"
+        >
+          <span className="mobile-bottom-icon">
+            <CalendarDays size={21} strokeWidth={activeView === "calendar" ? 2.3 : 1.8} />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="mobile-bottom-btn"
+          onClick={() => {
+            setMobileMoreOpen(false);
+            if (preferences.aiCompanionEnabled === false) {
+              setActiveView("inbox");
+            } else {
+              setMinoOpenSignal((n) => n + 1);
+            }
+          }}
+          aria-label="Talk to Mino"
+          title="Talk to Mino"
+        >
+          <span className="mobile-bottom-icon">
+            <MinoFaceIcon size={23} />
+          </span>
         </button>
       </nav>
+
+      {/* Mobile Center "+" Quick Add Bottom Sheet */}
+      {mobileAddOpen && (
+        <div
+          className="modal-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick add task"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileAddOpen(false);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 440 }}>
+            <div className="panel-header" style={{ marginBottom: 12 }}>
+              <h2>
+                <Plus size={16} style={{ color: "var(--accent)" }} />
+                Quick Add Task
+              </h2>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: "5px 10px", fontSize: 11.5 }}
+                  onClick={() => {
+                    setMobileAddOpen(false);
+                    setActiveView("inbox");
+                  }}
+                >
+                  <Feather size={12} />
+                  Write in Diary
+                </button>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  onClick={() => setMobileAddOpen(false)}
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <form
+              style={{ display: "grid", gap: 12 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!quickTitle.trim() || !quickSpaceId) return;
+                setSubmitting(true);
+                try {
+                  await createTask({
+                    title: quickTitle.trim(),
+                    spaceId: quickSpaceId,
+                    priority: quickPriority,
+                    dueDate: quickDueDate || todayKey(),
+                    scheduledTime: mobileAddTime || null,
+                    deadline: quickDeadline || null,
+                  });
+                  setQuickTitle("");
+                  setMobileAddTime("");
+                  setMobileAddOpen(false);
+                  showToast("success", "Task added.");
+                } catch (err) {
+                  showToast("error", formatFirebaseError(err));
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+            >
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="mobile-quick-title">Task</label>
+                <input
+                  id="mobile-quick-title"
+                  autoFocus
+                  value={quickTitle}
+                  onChange={(e) => setQuickTitle(e.target.value)}
+                  placeholder="What needs to move forward?"
+                  maxLength={280}
+                  required
+                />
+              </div>
+
+              <div className="drawer-grid-2">
+                <div className="field" style={{ margin: 0 }}>
+                  <label htmlFor="mobile-quick-space">Space</label>
+                  <select
+                    id="mobile-quick-space"
+                    value={quickSpaceId}
+                    onChange={(e) => setQuickSpaceId(e.target.value)}
+                  >
+                    {spaces.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field" style={{ margin: 0 }}>
+                  <label htmlFor="mobile-quick-priority">Priority</label>
+                  <select
+                    id="mobile-quick-priority"
+                    value={quickPriority}
+                    onChange={(e) =>
+                      setQuickPriority(e.target.value as TaskPriority)
+                    }
+                  >
+                    {TASK_PRIORITIES.map((p) => (
+                      <option key={p} value={p}>
+                        {PRIORITY_LABELS[p]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="drawer-grid-2">
+                <div className="field" style={{ margin: 0 }}>
+                  <label htmlFor="mobile-quick-date">Date</label>
+                  <input
+                    id="mobile-quick-date"
+                    type="date"
+                    value={quickDueDate || todayKey()}
+                    onChange={(e) => setQuickDueDate(e.target.value)}
+                  />
+                </div>
+                <div className="field" style={{ margin: 0 }}>
+                  <label htmlFor="mobile-quick-time">Time (optional)</label>
+                  <input
+                    id="mobile-quick-time"
+                    type="time"
+                    value={mobileAddTime}
+                    onChange={(e) => setMobileAddTime(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setMobileAddOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary-sm"
+                  disabled={!quickTitle.trim() || !quickSpaceId || submitting}
+                >
+                  <Plus size={14} />
+                  {submitting ? "Adding…" : "Add task"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Slide-Out Left Sidebar Drawer */}
       {mobileMoreOpen && (
@@ -2280,6 +2489,7 @@ export function OverviewClient() {
           spaces={spaces}
           defaultSpaceId={quickSpaceId}
           autoOpen={autoOpenMino}
+          openSignal={minoOpenSignal}
           onAddTask={async ({
             title,
             spaceId,
