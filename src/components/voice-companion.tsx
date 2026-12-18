@@ -903,8 +903,10 @@ export function VoiceCompanion({
   const handleStopConversation = () => {
     clearMicTimers();
     stopSpeaking();
+    const activeRec = recognitionRef.current;
+    recognitionRef.current = null;
     try {
-      recognitionRef.current?.stop();
+      activeRec?.stop();
     } catch {
       // ignore
     }
@@ -954,11 +956,19 @@ export function VoiceCompanion({
     const startWakeListener = () => {
       if (cancelled || document.visibilityState !== "visible") return;
 
-      // Cleanly stop any previous stale instance before starting a fresh one
-      try {
-        wakeRecRef.current?.stop();
-      } catch {
-        // ignore
+      // Detach & cleanly stop any previous stale instance so its delayed onend
+      // cannot interfere with the brand-new recognizer on Desktop Chrome
+      const prevWake = wakeRecRef.current;
+      wakeRecRef.current = null;
+      if (prevWake) {
+        prevWake.onresult = null;
+        prevWake.onerror = null;
+        prevWake.onend = null;
+        try {
+          prevWake.stop();
+        } catch {
+          // ignore
+        }
       }
 
       const rec = new Ctor();
@@ -967,7 +977,7 @@ export function VoiceCompanion({
       rec.continuous = true;
 
       rec.onresult = (event) => {
-        if (cancelled) return;
+        if (cancelled || wakeRecRef.current !== rec) return;
         retryDelayMs = 500;
         const startIdx = event.resultIndex || 0;
         for (let i = startIdx; i < event.results.length; i++) {
@@ -1017,12 +1027,13 @@ export function VoiceCompanion({
       };
 
       rec.onerror = (ev) => {
+        if (wakeRecRef.current !== rec) return;
         if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
           cancelled = true;
           setWakeActive(false);
           return;
         }
-        // Transient mobile errors ("no-speech", "aborted", "network", "audio-capture"):
+        // Transient errors ("no-speech", "aborted", "network", "audio-capture"):
         // keep alive with gentle backoff instead of dying silently
         setWakeActive(false);
         retryDelayMs = Math.min(retryDelayMs + 300, 2000);
@@ -1030,6 +1041,7 @@ export function VoiceCompanion({
       };
 
       rec.onend = () => {
+        if (wakeRecRef.current !== rec) return;
         setWakeActive(false);
         if (!cancelled) {
           scheduleRestart(450);
@@ -1041,13 +1053,16 @@ export function VoiceCompanion({
         rec.start();
         setWakeActive(true);
       } catch {
+        if (wakeRecRef.current === rec) wakeRecRef.current = null;
         setWakeActive(false);
         retryDelayMs = Math.min(retryDelayMs + 400, 2400);
         scheduleRestart(retryDelayMs);
       }
     };
 
-    startWakeListener();
+    // Wait 350ms before starting so Desktop Chrome cleanly releases any active mic session
+    // after closing Mino before re-arming the wake-word recognizer.
+    scheduleRestart(350);
 
     // Watchdog: on Android PWA, SpeechRecognition can silently stall after a few seconds;
     // re-arm automatically every 6s if it stopped while app is visible.
