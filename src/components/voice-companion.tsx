@@ -5,8 +5,10 @@ import { type User } from "firebase/auth";
 import {
   Check,
   Ear,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   Pause,
   Play,
   Plus,
@@ -242,6 +244,7 @@ export function VoiceCompanion({
     "there";
 
   const [open, setOpen] = useState(false);
+  const [compactMode, setCompactMode] = useState(false);
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
@@ -255,6 +258,7 @@ export function VoiceCompanion({
 
   const voiceModeRef = useRef<"idle" | "active" | "paused">("idle");
   const openRef = useRef(false);
+  const wakeActiveRef = useRef(false);
   const micGrantedRef = useRef(false);
   const endSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startActiveMicRef = useRef<() => void>(() => {});
@@ -281,6 +285,10 @@ export function VoiceCompanion({
   useEffect(() => {
     openRef.current = open;
   }, [open]);
+
+  useEffect(() => {
+    wakeActiveRef.current = wakeActive;
+  }, [wakeActive]);
 
   useEffect(() => {
     if (autoOpen) {
@@ -444,6 +452,11 @@ export function VoiceCompanion({
     };
     const onFirstPointer = () => {
       unlockMobileAudio();
+      // On cold PWA launch, Chrome may block SpeechRecognition until the first user tap:
+      // automatically re-arm wake-word listening on first interaction without needing refresh.
+      if (wakeWordEnabled && !wakeActiveRef.current && !openRef.current) {
+        setVoiceEpoch((n) => n + 1);
+      }
     };
 
     document.addEventListener("visibilitychange", onVisibility);
@@ -454,7 +467,7 @@ export function VoiceCompanion({
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("pointerdown", onFirstPointer);
     };
-  }, [clearMicTimers, unlockMobileAudio]);
+  }, [clearMicTimers, unlockMobileAudio, wakeWordEnabled]);
 
   useEffect(() => {
     return () => {
@@ -926,10 +939,27 @@ export function VoiceCompanion({
 
     let cancelled = false;
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryDelayMs = 500;
 
-    const startWakeListener = async () => {
-      const ok = await ensureMicPermission();
-      if (cancelled || !ok) return;
+    const scheduleRestart = (delay = retryDelayMs) => {
+      if (cancelled) return;
+      if (restartTimer) clearTimeout(restartTimer);
+      restartTimer = setTimeout(() => {
+        if (!cancelled && document.visibilityState === "visible") {
+          startWakeListener();
+        }
+      }, delay);
+    };
+
+    const startWakeListener = () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+
+      // Cleanly stop any previous stale instance before starting a fresh one
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
 
       const rec = new Ctor();
       rec.lang = "en-US";
@@ -938,6 +968,7 @@ export function VoiceCompanion({
 
       rec.onresult = (event) => {
         if (cancelled) return;
+        retryDelayMs = 500;
         const startIdx = event.resultIndex || 0;
         for (let i = startIdx; i < event.results.length; i++) {
           const transcript = (event.results[i]?.[0]?.transcript || "").trim();
@@ -950,6 +981,7 @@ export function VoiceCompanion({
               // ignore
             }
             setWakeActive(false);
+            setCompactMode(true);
             setOpen(true);
             setVoiceMode("active");
 
@@ -988,15 +1020,19 @@ export function VoiceCompanion({
         if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
           cancelled = true;
           setWakeActive(false);
+          return;
         }
+        // Transient mobile errors ("no-speech", "aborted", "network", "audio-capture"):
+        // keep alive with gentle backoff instead of dying silently
+        setWakeActive(false);
+        retryDelayMs = Math.min(retryDelayMs + 300, 2000);
+        scheduleRestart(retryDelayMs);
       };
 
       rec.onend = () => {
         setWakeActive(false);
         if (!cancelled) {
-          restartTimer = setTimeout(() => {
-            if (!cancelled) startWakeListener();
-          }, 400);
+          scheduleRestart(450);
         }
       };
 
@@ -1006,14 +1042,29 @@ export function VoiceCompanion({
         setWakeActive(true);
       } catch {
         setWakeActive(false);
+        retryDelayMs = Math.min(retryDelayMs + 400, 2400);
+        scheduleRestart(retryDelayMs);
       }
     };
 
     startWakeListener();
 
+    // Watchdog: on Android PWA, SpeechRecognition can silently stall after a few seconds;
+    // re-arm automatically every 6s if it stopped while app is visible.
+    const watchdog = setInterval(() => {
+      if (
+        !cancelled &&
+        !wakeActiveRef.current &&
+        document.visibilityState === "visible"
+      ) {
+        startWakeListener();
+      }
+    }, 6000);
+
     return () => {
       cancelled = true;
       if (restartTimer) clearTimeout(restartTimer);
+      clearInterval(watchdog);
       try {
         wakeRecRef.current?.stop();
       } catch {
@@ -1098,6 +1149,7 @@ export function VoiceCompanion({
           className={`ai-fab no-print ${wakeActive ? "is-wake-ready" : ""}`}
           onClick={() => {
             unlockMobileAudio();
+            setCompactMode(false);
             setOpen(true);
           }}
           aria-label={`Open ${companionName} voice companion`}
@@ -1115,8 +1167,181 @@ export function VoiceCompanion({
         </button>
       )}
 
-      {/* Responsive Chat & Voice Panel */}
-      {open && (
+      {/* Cute Compact Floating Mino Pop-Up Dialog (triggered by "Hey Mino" or Minimize — Mobile & PC) */}
+      {open && compactMode && (() => {
+        const lastAssistant = [...messages]
+          .reverse()
+          .find((m) => m.role === "assistant");
+        return (
+          <div
+            className="ai-popup-wrap no-print"
+            role="dialog"
+            aria-label={`${companionName} quick assistant`}
+          >
+            <div className="ai-popup-card">
+              <div className="ai-popup-top">
+                <div
+                  className={`ai-popup-orb ${
+                    listening
+                      ? "is-listening"
+                      : speakingId
+                        ? "is-speaking"
+                        : ""
+                  }`}
+                >
+                  <MinoFaceIcon size={24} />
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 6,
+                    }}
+                  >
+                    <strong style={{ fontSize: 13.5 }}>{companionName}</strong>
+                    <span
+                      className="muted"
+                      style={{ fontSize: 11, fontWeight: 500 }}
+                    >
+                      {listening
+                        ? "Listening…"
+                        : thinking
+                          ? "Thinking…"
+                          : speakingId
+                            ? "Speaking…"
+                            : voiceMode === "paused"
+                              ? "Paused"
+                              : "Ready"}
+                    </span>
+                  </div>
+                  <p className="ai-popup-text">
+                    {listening && input
+                      ? `"${input}"`
+                      : lastAssistant?.text ||
+                        `Hey ${firstName}! What's on your mind?`}
+                  </p>
+                </div>
+              </div>
+
+              {lastAssistant?.suggestedTask && (
+                <div className="ai-suggested-task" style={{ marginTop: 2 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong style={{ fontSize: 12, display: "block" }}>
+                      {lastAssistant.suggestedTask.title}
+                    </strong>
+                    <span className="muted" style={{ fontSize: 10.5 }}>
+                      {lastAssistant.suggestedTask.dueDate || "Today"}
+                      {lastAssistant.suggestedTask.scheduledTime
+                        ? ` · ${lastAssistant.suggestedTask.scheduledTime}`
+                        : ""}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={
+                      lastAssistant.taskAdded
+                        ? "btn-secondary"
+                        : "btn-primary-sm"
+                    }
+                    style={{ padding: "4px 9px", fontSize: 11 }}
+                    disabled={lastAssistant.taskAdded}
+                    onClick={() => handleConfirmSuggestedTask(lastAssistant)}
+                  >
+                    {lastAssistant.taskAdded ? "Added ✓" : "+ Add"}
+                  </button>
+                </div>
+              )}
+
+              {lastAssistant?.proposedPlan &&
+                lastAssistant.proposedPlan.length > 0 && (
+                  <div className="ai-suggested-task" style={{ marginTop: 2 }}>
+                    <span style={{ fontSize: 12, fontWeight: 600 }}>
+                      Plan ({lastAssistant.proposedPlan.length} items)
+                    </span>
+                    <button
+                      type="button"
+                      className={
+                        lastAssistant.planApproved
+                          ? "btn-secondary"
+                          : "btn-primary-sm"
+                      }
+                      style={{ padding: "4px 9px", fontSize: 11 }}
+                      disabled={lastAssistant.planApproved}
+                      onClick={() => handleApproveProposedPlan(lastAssistant)}
+                    >
+                      {lastAssistant.planApproved
+                        ? "Approved ✓"
+                        : "Approve plan"}
+                    </button>
+                  </div>
+                )}
+
+              <div className="ai-popup-actions">
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      className={
+                        listening ? "btn-primary-sm" : "btn-secondary"
+                      }
+                      style={{ padding: "5px 10px", fontSize: 11.5 }}
+                      onClick={
+                        listening
+                          ? handlePauseConversation
+                          : handleResumeConversation
+                      }
+                    >
+                      {listening ? <Pause size={12} /> : <Mic size={12} />}
+                      {listening ? "Pause" : "Talk"}
+                    </button>
+                  )}
+                  {(voiceMode !== "idle" || Boolean(speakingId)) && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: "5px 9px", fontSize: 11.5 }}
+                      onClick={handleStopConversation}
+                    >
+                      <Square size={11} />
+                      Stop
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    title="Expand full chat"
+                    aria-label="Expand full chat"
+                    onClick={() => setCompactMode(false)}
+                  >
+                    <Maximize2 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    title="Dismiss Mino"
+                    aria-label="Dismiss Mino"
+                    onClick={() => {
+                      handleStopConversation();
+                      setCompactMode(false);
+                      setOpen(false);
+                    }}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Responsive Full Chat & Voice Panel */}
+      {open && !compactMode && (
         <div
           className="ai-panel-backdrop no-print"
           onClick={(e) => {
@@ -1201,8 +1426,18 @@ export function VoiceCompanion({
                 <button
                   type="button"
                   className="btn-icon"
+                  title="Compact floating pop-up"
+                  aria-label="Minimize to floating pop-up"
+                  onClick={() => setCompactMode(true)}
+                >
+                  <Minimize2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-icon"
                   onClick={() => {
                     handleStopConversation();
+                    setCompactMode(false);
                     setOpen(false);
                   }}
                   aria-label="Close companion"
