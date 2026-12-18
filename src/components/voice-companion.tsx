@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { type User } from "firebase/auth";
 import {
   Check,
@@ -10,6 +11,7 @@ import {
   MicOff,
   Minimize2,
   Pause,
+  PictureInPicture2,
   Play,
   Plus,
   Send,
@@ -245,6 +247,9 @@ export function VoiceCompanion({
 
   const [open, setOpen] = useState(false);
   const [compactMode, setCompactMode] = useState(false);
+  const [pipSupported, setPipSupported] = useState(false);
+  const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
+  const pipWinRef = useRef<Window | null>(null);
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
@@ -298,7 +303,10 @@ export function VoiceCompanion({
 
   useEffect(() => {
     setSpeechSupported(Boolean(getSpeechRecognitionCtor()));
-    // Pre-warm browser voices list so instant playback picks the right Girl/Boy voice immediately
+    setPipSupported(
+      typeof window !== "undefined" && "documentPictureInPicture" in window
+    );
+    // Pre-warm browser voices list so instant playback picks the right voice immediately
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.getVoices();
     }
@@ -383,6 +391,80 @@ export function VoiceCompanion({
       setOpen(true);
     }
   }, [openSignal, unlockMobileAudio]);
+
+  const handleClosePopOut = useCallback(() => {
+    if (pipWinRef.current && !pipWinRef.current.closed) {
+      try {
+        pipWinRef.current.close();
+      } catch {
+        // ignore
+      }
+    }
+    pipWinRef.current = null;
+    setPipContainer(null);
+  }, []);
+
+  const handlePopOutMino = useCallback(async () => {
+    if (typeof window === "undefined" || !("documentPictureInPicture" in window)) {
+      return;
+    }
+    unlockMobileAudio();
+    if (pipWinRef.current && !pipWinRef.current.closed) {
+      pipWinRef.current.focus();
+      return;
+    }
+    try {
+      const dpip = (
+        window as unknown as {
+          documentPictureInPicture: {
+            requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
+          };
+        }
+      ).documentPictureInPicture;
+      const pipWin = await dpip.requestWindow({ width: 360, height: 245 });
+      pipWinRef.current = pipWin;
+      pipWin.document.title = `${companionName} — MONO`;
+
+      // Mirror MONO's theme & custom accent CSS variables into the always-on-top window
+      const srcRoot = document.documentElement;
+      const dstRoot = pipWin.document.documentElement;
+      if (srcRoot.dataset.theme) dstRoot.dataset.theme = srcRoot.dataset.theme;
+      if (srcRoot.getAttribute("style")) {
+        dstRoot.setAttribute("style", srcRoot.getAttribute("style") || "");
+      }
+
+      // Copy stylesheets so all MONO buttons, fonts & animations render identically
+      document.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => {
+        try {
+          pipWin.document.head.appendChild(node.cloneNode(true));
+        } catch {
+          // ignore cross-origin style cloning errors
+        }
+      });
+
+      pipWin.document.body.className = "ai-pip-body";
+      const mount = pipWin.document.createElement("div");
+      mount.id = "mino-pip-root";
+      pipWin.document.body.appendChild(mount);
+
+      pipWin.addEventListener("pagehide", () => {
+        pipWinRef.current = null;
+        setPipContainer(null);
+      });
+
+      setPipContainer(mount);
+      setOpen(false);
+      setCompactMode(false);
+    } catch {
+      // User dismissed or browser blocked PiP
+    }
+  }, [companionName, unlockMobileAudio]);
+
+  useEffect(() => {
+    return () => {
+      handleClosePopOut();
+    };
+  }, [handleClosePopOut]);
 
   const stopSpeaking = useCallback(() => {
     if (audioRef.current) {
@@ -924,9 +1006,16 @@ export function VoiceCompanion({
     startActiveMic();
   };
 
-  // Hands-free "Hey Mino" background wake-word listener (when enabled & panel is closed/idle)
+  // Hands-free "Hey Mino" background wake-word listener (when enabled & idle, including while popped out on Desktop!)
   useEffect(() => {
-    if (!wakeWordEnabled || !speechSupported || open || listening || Boolean(speakingId) || thinking) {
+    if (
+      !wakeWordEnabled ||
+      !speechSupported ||
+      (open && !pipContainer) ||
+      listening ||
+      Boolean(speakingId) ||
+      thinking
+    ) {
       try {
         wakeRecRef.current?.stop();
       } catch {
@@ -943,18 +1032,22 @@ export function VoiceCompanion({
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
     let retryDelayMs = 500;
 
+    const isSurfaceVisible = () =>
+      document.visibilityState === "visible" ||
+      Boolean(pipWinRef.current && !pipWinRef.current.closed);
+
     const scheduleRestart = (delay = retryDelayMs) => {
       if (cancelled) return;
       if (restartTimer) clearTimeout(restartTimer);
       restartTimer = setTimeout(() => {
-        if (!cancelled && document.visibilityState === "visible") {
+        if (!cancelled && isSurfaceVisible()) {
           startWakeListener();
         }
       }, delay);
     };
 
     const startWakeListener = () => {
-      if (cancelled || document.visibilityState !== "visible") return;
+      if (cancelled || !isSurfaceVisible()) return;
 
       // Detach & cleanly stop any previous stale instance so its delayed onend
       // cannot interfere with the brand-new recognizer on Desktop Chrome
@@ -991,8 +1084,10 @@ export function VoiceCompanion({
               // ignore
             }
             setWakeActive(false);
-            setCompactMode(true);
-            setOpen(true);
+            if (!pipWinRef.current || pipWinRef.current.closed) {
+              setCompactMode(true);
+              setOpen(true);
+            }
             setVoiceMode("active");
 
             // Check if the user spoke a follow-up request right after "Hey / Hey Mino ..."
@@ -1064,14 +1159,10 @@ export function VoiceCompanion({
     // after closing Mino before re-arming the wake-word recognizer.
     scheduleRestart(350);
 
-    // Watchdog: on Android PWA, SpeechRecognition can silently stall after a few seconds;
-    // re-arm automatically every 6s if it stopped while app is visible.
+    // Watchdog: on Android PWA or Desktop PiP, SpeechRecognition can silently stall after a few seconds;
+    // re-arm automatically every 6s if it stopped while MONO or the popped-out Mino window is visible.
     const watchdog = setInterval(() => {
-      if (
-        !cancelled &&
-        !wakeActiveRef.current &&
-        document.visibilityState === "visible"
-      ) {
+      if (!cancelled && !wakeActiveRef.current && isSurfaceVisible()) {
         startWakeListener();
       }
     }, 6000);
@@ -1094,6 +1185,7 @@ export function VoiceCompanion({
     listening,
     open,
     persona,
+    pipContainer,
     sendMessage,
     speakingId,
     speechSupported,
@@ -1326,6 +1418,17 @@ export function VoiceCompanion({
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  {pipSupported && (
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      title="Pop out always-on-top Mino window on Desktop"
+                      aria-label="Pop out Mino on Desktop"
+                      onClick={handlePopOutMino}
+                    >
+                      <PictureInPicture2 size={14} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-icon"
@@ -1438,6 +1541,17 @@ export function VoiceCompanion({
                 >
                   {autoSpeak ? <Volume2 size={15} /> : <VolumeX size={15} />}
                 </button>
+                {pipSupported && (
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    title="Pop out always-on-top Mino window on Desktop"
+                    aria-label="Pop out Mino on Desktop"
+                    onClick={handlePopOutMino}
+                  >
+                    <PictureInPicture2 size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-icon"
@@ -1744,6 +1858,169 @@ export function VoiceCompanion({
           </div>
         </div>
       )}
+      {/* Always-on-Top Desktop Pop-out Mino Window (Document Picture-in-Picture, PC Chrome/Edge) */}
+      {pipContainer &&
+        createPortal(
+          (() => {
+            const lastAssistant = [...messages]
+              .reverse()
+              .find((m) => m.role === "assistant");
+            return (
+              <div className="ai-pip-shell">
+                <div className="ai-popup-top">
+                  <div
+                    className={`ai-popup-orb ${
+                      listening
+                        ? "is-listening"
+                        : speakingId
+                          ? "is-speaking"
+                          : ""
+                    }`}
+                  >
+                    <MinoFaceIcon size={24} />
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13.5 }}>{companionName}</strong>
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        {listening
+                          ? "Listening…"
+                          : thinking
+                            ? "Thinking…"
+                            : speakingId
+                              ? "Speaking…"
+                              : wakeActive
+                                ? 'Say "Hey Mino"'
+                                : "Ready"}
+                      </span>
+                    </div>
+                    <p className="ai-popup-text" style={{ WebkitLineClamp: 3 }}>
+                      {listening && input
+                        ? `"${input}"`
+                        : lastAssistant?.text ||
+                          `Hey ${firstName}! Minimize MONO anytime — I'm right here on your desktop.`}
+                    </p>
+                  </div>
+                </div>
+
+                {lastAssistant?.suggestedTask && (
+                  <div className="ai-suggested-task" style={{ marginTop: 2 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ fontSize: 12, display: "block" }}>
+                        {lastAssistant.suggestedTask.title}
+                      </strong>
+                      <span className="muted" style={{ fontSize: 10.5 }}>
+                        {lastAssistant.suggestedTask.dueDate || "Today"}
+                        {lastAssistant.suggestedTask.scheduledTime
+                          ? ` · ${lastAssistant.suggestedTask.scheduledTime}`
+                          : ""}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className={
+                        lastAssistant.taskAdded
+                          ? "btn-secondary"
+                          : "btn-primary-sm"
+                      }
+                      style={{ padding: "4px 9px", fontSize: 11 }}
+                      disabled={lastAssistant.taskAdded}
+                      onClick={() => handleConfirmSuggestedTask(lastAssistant)}
+                    >
+                      {lastAssistant.taskAdded ? "Added ✓" : "+ Add"}
+                    </button>
+                  </div>
+                )}
+
+                {lastAssistant?.proposedPlan &&
+                  lastAssistant.proposedPlan.length > 0 && (
+                    <div className="ai-suggested-task" style={{ marginTop: 2 }}>
+                      <span style={{ fontSize: 12, fontWeight: 600 }}>
+                        Plan ({lastAssistant.proposedPlan.length} items)
+                      </span>
+                      <button
+                        type="button"
+                        className={
+                          lastAssistant.planApproved
+                            ? "btn-secondary"
+                            : "btn-primary-sm"
+                        }
+                        style={{ padding: "4px 9px", fontSize: 11 }}
+                        disabled={lastAssistant.planApproved}
+                        onClick={() => handleApproveProposedPlan(lastAssistant)}
+                      >
+                        {lastAssistant.planApproved
+                          ? "Approved ✓"
+                          : "Approve plan"}
+                      </button>
+                    </div>
+                  )}
+
+                <form
+                  onSubmit={handleSubmit}
+                  style={{ display: "flex", gap: 6, alignItems: "center" }}
+                >
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      className={listening ? "btn-primary-sm" : "btn-secondary"}
+                      style={{ padding: "6px 9px", fontSize: 11.5 }}
+                      onClick={
+                        listening
+                          ? handlePauseConversation
+                          : handleResumeConversation
+                      }
+                      title={listening ? "Pause mic" : "Talk to Mino"}
+                    >
+                      {listening ? <Pause size={13} /> : <Mic size={13} />}
+                    </button>
+                  )}
+                  <input
+                    className="input"
+                    style={{
+                      flex: 1,
+                      padding: "6px 10px",
+                      fontSize: 12,
+                      minWidth: 0,
+                    }}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder={`Ask ${companionName}…`}
+                    disabled={thinking}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary-sm"
+                    style={{ padding: "6px 9px" }}
+                    disabled={!input.trim() || thinking}
+                    aria-label="Send"
+                  >
+                    <Send size={13} />
+                  </button>
+                  {(voiceMode !== "idle" || Boolean(speakingId)) && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: "6px 8px" }}
+                      onClick={handleStopConversation}
+                      title="Stop voice"
+                    >
+                      <Square size={12} />
+                    </button>
+                  )}
+                </form>
+              </div>
+            );
+          })(),
+          pipContainer
+        )}
     </>
   );
 }

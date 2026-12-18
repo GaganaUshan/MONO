@@ -4650,3 +4650,25 @@ a:focus-visible {
     width: auto;
   }
 }
+
+
+/* ---------- Always-on-Top Desktop Pop-out Mino Window (Document PiP) ---------- */
+.ai-pip-body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  height: 100vh;
+  overflow: hidden;
+}
+
+.ai-pip-shell {
+  height: 100vh;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface);
+  color: var(--text);
+}
