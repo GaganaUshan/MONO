@@ -815,8 +815,16 @@ export function VoiceCompanion({
         setThinking(false);
 
         const continueAfter = () => {
-          if (voiceModeRef.current === "active" && openRef.current) {
-            startActiveMicRef.current();
+          const isVisibleUI =
+            openRef.current ||
+            Boolean(pipWinRef.current && !pipWinRef.current.closed);
+          if (voiceModeRef.current === "active" && isVisibleUI) {
+            // Brief 180ms handoff lets speaker echo fade & audio device release cleanly
+            setTimeout(() => {
+              if (voiceModeRef.current === "active") {
+                startActiveMicRef.current();
+              }
+            }, 180);
           }
         };
 
@@ -856,109 +864,188 @@ export function VoiceCompanion({
     ]
   );
 
-  const startActiveMic = useCallback(async () => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setError("Voice input isn't supported in this browser — you can type below!");
-      return;
-    }
-
-    // Pause wake-word loop while actively listening
-    try {
-      wakeRecRef.current?.stop();
-    } catch {
-      // ignore
-    }
-
-    stopSpeaking();
-    clearMicTimers();
-    setError("");
-    const ok = await ensureMicPermission();
-    if (!ok) {
-      setError("Microphone permission was denied. Please allow mic access in your browser.");
-      return;
-    }
-
-    const rec = new Ctor();
-    rec.lang = "en-US";
-    rec.interimResults = true;
-    rec.continuous = false;
-
-    let finalTranscript = "";
-    let submitted = false;
-
-    const finalizeAndSend = () => {
-      if (submitted) return;
-      submitted = true;
-      clearMicTimers();
-      try {
-        rec.stop();
-      } catch {
-        // ignore
+  const startActiveMic = useCallback(
+    (retryCount = 0) => {
+      const Ctor = getSpeechRecognitionCtor();
+      if (!Ctor) {
+        setError(
+          "Voice input isn't supported in this browser — you can type below!"
+        );
+        return;
       }
-      setListening(false);
-      const spoken = finalTranscript.trim();
-      if (spoken) {
-        if (/^(?:stop|pause|bye|goodbye|that'?s all|never\s*mind)[.!]?$/i.test(spoken)) {
+
+      // Cleanly detach & stop any running wake-word or prior active recognizer
+      // so Chrome doesn't collide or lock the microphone
+      const prevWake = wakeRecRef.current;
+      wakeRecRef.current = null;
+      if (prevWake) {
+        prevWake.onresult = null;
+        prevWake.onerror = null;
+        prevWake.onend = null;
+        try {
+          prevWake.stop();
+        } catch {
+          // ignore
+        }
+      }
+
+      const prevActive = recognitionRef.current;
+      recognitionRef.current = null;
+      if (prevActive) {
+        prevActive.onresult = null;
+        prevActive.onerror = null;
+        prevActive.onend = null;
+        try {
+          prevActive.stop();
+        } catch {
+          // ignore
+        }
+      }
+
+      stopSpeaking();
+      clearMicTimers();
+      setError("");
+
+      const rec = new Ctor();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      // Keep continuous=true so Chrome doesn't give up after 3s of thinking silence;
+      // our endSpeechTimerRef handles crisp 450-750ms auto-submit after you finish speaking.
+      rec.continuous = true;
+
+      let finalTranscript = "";
+      let submitted = false;
+
+      const isSurfaceActive = () =>
+        openRef.current ||
+        Boolean(pipWinRef.current && !pipWinRef.current.closed);
+
+      const finalizeAndSend = () => {
+        if (submitted) return;
+        submitted = true;
+        clearMicTimers();
+        if (recognitionRef.current === rec) {
+          recognitionRef.current = null;
+        }
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+        setListening(false);
+        const spoken = finalTranscript.trim();
+        if (spoken) {
+          if (
+            /^(?:stop|pause|bye|goodbye|that'?s all|never\s*mind)[.!]?$/i.test(
+              spoken
+            )
+          ) {
+            setVoiceMode("idle");
+            setInput("");
+            return;
+          }
+          sendMessage(spoken);
+        }
+      };
+
+      rec.onresult = (event) => {
+        if (recognitionRef.current !== rec || submitted) return;
+        let combined = "";
+        let lastIsFinal = false;
+        for (let i = 0; i < event.results.length; i++) {
+          combined += event.results[i]?.[0]?.transcript || "";
+          if (i === event.results.length - 1) {
+            lastIsFinal = Boolean(event.results[i]?.isFinal);
+          }
+        }
+        finalTranscript = combined.trim();
+        setInput(finalTranscript);
+
+        // Submit rapidly after you finish speaking (~450ms on final, ~750ms on pause)
+        // so total gap from your last word to Mino's voice stays right around ~1.2s
+        if (endSpeechTimerRef.current) clearTimeout(endSpeechTimerRef.current);
+        if (finalTranscript) {
+          endSpeechTimerRef.current = setTimeout(
+            () => {
+              finalizeAndSend();
+            },
+            lastIsFinal ? 450 : 750
+          );
+        }
+      };
+
+      rec.onerror = (ev) => {
+        if (recognitionRef.current !== rec) return;
+        clearMicTimers();
+        setListening(false);
+        if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
           setVoiceMode("idle");
-          setInput("");
+          setError(
+            "Microphone permission was denied. Please allow mic access in your browser."
+          );
           return;
         }
-        sendMessage(spoken);
-      }
-    };
+        // Transient errors ("no-speech", "aborted", "audio-capture", "network"):
+        // recover automatically instead of leaving the user talking to a dead mic
+        if (
+          !submitted &&
+          voiceModeRef.current === "active" &&
+          isSurfaceActive() &&
+          retryCount < 4
+        ) {
+          setTimeout(() => {
+            if (voiceModeRef.current === "active" && isSurfaceActive()) {
+              startActiveMic(retryCount + 1);
+            }
+          }, 280);
+        }
+      };
 
-    rec.onresult = (event) => {
-      let combined = "";
-      let lastIsFinal = false;
-      for (let i = 0; i < event.results.length; i++) {
-        combined += event.results[i]?.[0]?.transcript || "";
-        if (i === event.results.length - 1) {
-          lastIsFinal = Boolean(event.results[i]?.isFinal);
+      rec.onend = () => {
+        if (recognitionRef.current !== rec) return;
+        recognitionRef.current = null;
+        clearMicTimers();
+        setListening(false);
+        if (submitted) return;
+        const spoken = finalTranscript.trim();
+        if (spoken) {
+          finalizeAndSend();
+        } else if (voiceModeRef.current === "active" && isSurfaceActive()) {
+          // Small delay prevents InvalidStateError on Chrome when re-arming mic
+          setTimeout(() => {
+            if (voiceModeRef.current === "active" && isSurfaceActive()) {
+              startActiveMic(0);
+            }
+          }, 220);
+        }
+      };
+
+      recognitionRef.current = rec;
+      setListening(true);
+      try {
+        rec.start();
+      } catch {
+        if (recognitionRef.current === rec) recognitionRef.current = null;
+        clearMicTimers();
+        setListening(false);
+        if (
+          voiceModeRef.current === "active" &&
+          isSurfaceActive() &&
+          retryCount < 4
+        ) {
+          setTimeout(() => {
+            if (voiceModeRef.current === "active" && isSurfaceActive()) {
+              startActiveMic(retryCount + 1);
+            }
+          }, 300);
         }
       }
-      finalTranscript = combined.trim();
-      setInput(finalTranscript);
-
-      // Submit rapidly after you finish speaking (~450ms on final, ~750ms on pause)
-      // so total gap from your last word to Mino's voice stays right around ~1.2s
-      if (endSpeechTimerRef.current) clearTimeout(endSpeechTimerRef.current);
-      if (finalTranscript) {
-        endSpeechTimerRef.current = setTimeout(
-          () => {
-            finalizeAndSend();
-          },
-          lastIsFinal ? 450 : 750
-        );
-      }
-    };
-
-    rec.onerror = () => {
-      clearMicTimers();
-      setListening(false);
-    };
-
-    rec.onend = () => {
-      clearMicTimers();
-      setListening(false);
-      if (submitted) return;
-      const spoken = finalTranscript.trim();
-      if (spoken) {
-        finalizeAndSend();
-      } else if (voiceModeRef.current === "active" && openRef.current) {
-        startActiveMicRef.current();
-      }
-    };
-
-    recognitionRef.current = rec;
-    setListening(true);
-    try {
-      rec.start();
-    } catch {
-      clearMicTimers();
-      setListening(false);
-    }
-  }, [clearMicTimers, ensureMicPermission, sendMessage, stopSpeaking]);
+    },
+    [clearMicTimers, sendMessage, stopSpeaking]
+  );
 
   useEffect(() => {
     startActiveMicRef.current = startActiveMic;
