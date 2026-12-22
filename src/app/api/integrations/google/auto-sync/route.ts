@@ -8,10 +8,15 @@ import { runTwoWayCalendarSync } from "@/lib/server/google-calendar";
 interface StoredUserDoc extends Record<string, unknown> {
   timezone?: string;
   lastAutoSyncDate?: string;
+  lastAutoSyncSlot?: string;
   preferences?: {
     timezone?: string;
   };
 }
+
+// 4 daily automatic sync windows in each user's local timezone:
+// 2:00 AM, 8:00 AM, 2:00 PM (14:00), and 8:00 PM (20:00)
+const AUTO_SYNC_HOURS = [2, 8, 14, 20] as const;
 
 function isAuthorizedCron(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
@@ -68,8 +73,16 @@ async function handle(req: NextRequest) {
       const tz = userDoc.preferences?.timezone || userDoc.timezone || "UTC";
       const { dateKey: today, hour } = getLocalDateAndHour(tz);
 
-      // Run once per day once the user's local clock reaches 7:00 AM (unless forced)
-      if (!force && (hour < 7 || userDoc.lastAutoSyncDate === today)) {
+      // Run 4 times per day in the user's local timezone: 2 AM, 8 AM, 2 PM, 8 PM
+      const latestDueHour = [...AUTO_SYNC_HOURS]
+        .reverse()
+        .find((h) => hour >= h);
+      const slotKey =
+        latestDueHour !== undefined
+          ? `${today}@${String(latestDueHour).padStart(2, "0")}`
+          : null;
+
+      if (!force && (!slotKey || userDoc.lastAutoSyncSlot === slotKey)) {
         skippedUsers++;
         continue;
       }
@@ -85,7 +98,10 @@ async function handle(req: NextRequest) {
 
       try {
         await runTwoWayCalendarSync(uid, tz);
-        await fsPatchFields(`users/${uid}`, { lastAutoSyncDate: today });
+        await fsPatchFields(`users/${uid}`, {
+          lastAutoSyncDate: today,
+          ...(slotKey ? { lastAutoSyncSlot: slotKey } : {}),
+        });
         syncedUsers++;
       } catch {
         failedUsers++;
