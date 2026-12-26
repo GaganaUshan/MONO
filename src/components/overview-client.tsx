@@ -289,6 +289,29 @@ export function OverviewClient() {
     refreshGoogleStatus(user);
   }, [user, refreshGoogleStatus]);
 
+  const loadFinanceEntries = useCallback(async (u: User) => {
+    setFinanceLoading(true);
+    try {
+      const token = await u.getIdToken();
+      const res = await fetch("/api/finance", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { entries?: FinanceEntry[] };
+      setFinanceEntries(data.entries || []);
+    } catch {
+      // non-blocking
+    } finally {
+      setFinanceLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    loadFinanceEntries(user);
+  }, [user, loadFinanceEntries]);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (current) => {
       setUser(current);
@@ -1006,30 +1029,6 @@ export function OverviewClient() {
       showToast("error", formatFirebaseError(err));
     }
   };
-
-  const loadFinanceEntries = useCallback(async (u: User) => {
-    setFinanceLoading(true);
-    try {
-      const token = await u.getIdToken();
-      const res = await fetch("/api/finance", {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { entries?: FinanceEntry[] };
-      setFinanceEntries(data.entries || []);
-    } catch {
-      // non-blocking
-    } finally {
-      setFinanceLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (user) {
-      loadFinanceEntries(user);
-    }
-  }, [user, loadFinanceEntries]);
 
   const handleCreateFinanceEntry = async (
     payload: Omit<FinanceEntry, "id" | "createdAt" | "updatedAt">
