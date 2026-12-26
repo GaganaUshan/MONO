@@ -2019,6 +2019,74 @@ export function OverviewClient() {
                 showToast("error", formatFirebaseError(err));
               }
             }}
+            onAssignGoogleForSpace={async (spaceId, targetAccountId) => {
+              if (!user) return;
+              try {
+                const token = await user.getIdToken();
+                const accounts = googleStatus?.accounts || [];
+                if (targetAccountId) {
+                  const target = accounts.find(
+                    (a) => a.accountId === targetAccountId
+                  );
+                  const currentIds =
+                    target?.spaceIds && target.spaceIds.length > 0
+                      ? target.spaceIds
+                      : target?.spaceId
+                        ? [target.spaceId]
+                        : [];
+                  const nextIds = Array.from(new Set([...currentIds, spaceId]));
+                  const res = await fetch("/api/integrations/google/calendars", {
+                    method: "PATCH",
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                      "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                      accountId: targetAccountId,
+                      spaceIds: nextIds,
+                    }),
+                  });
+                  if (!res.ok) throw new Error("Could not link Google Calendar.");
+                  await refreshGoogleStatus(user);
+                  showToast(
+                    "success",
+                    `Linked space to ${target?.email || "Google Calendar"}.`
+                  );
+                } else {
+                  const owner = accounts.find(
+                    (a) =>
+                      a.spaceIds?.includes(spaceId) || a.spaceId === spaceId
+                  );
+                  if (!owner) return;
+                  const currentIds =
+                    owner.spaceIds && owner.spaceIds.length > 0
+                      ? owner.spaceIds
+                      : owner.spaceId
+                        ? [owner.spaceId]
+                        : [];
+                  const nextIds = currentIds.filter((id) => id !== spaceId);
+                  const res = await fetch("/api/integrations/google/calendars", {
+                    method: "PATCH",
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                      "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                      accountId: owner.accountId,
+                      spaceIds: nextIds,
+                    }),
+                  });
+                  if (!res.ok) throw new Error("Could not unlink Google Calendar.");
+                  await refreshGoogleStatus(user);
+                  showToast("success", "Unlinked Google Calendar from space.");
+                }
+              } catch (err) {
+                showToast(
+                  "error",
+                  err instanceof Error ? err.message : "Update failed."
+                );
+              }
+            }}
             onConnectGoogleForSpace={handleConnectGoogleForSpace}
             onSyncGoogleAccount={handleQuickCalendarSync}
             onToggleTask={handleToggleTask}

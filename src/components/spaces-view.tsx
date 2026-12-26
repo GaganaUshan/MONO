@@ -40,6 +40,10 @@ interface SpacesViewProps {
   ) => Promise<void>;
   onUpdateLifeGoals?: (goals: LifeGoal[]) => Promise<void>;
   onAddTaskFromGoal?: (title: string, spaceId: string) => Promise<void>;
+  onAssignGoogleForSpace?: (
+    spaceId: string,
+    targetAccountId: string | null
+  ) => Promise<void>;
   onConnectGoogleForSpace?: (spaceId: string) => Promise<void>;
   onSyncGoogleAccount?: (accountId: string, label: string) => Promise<void>;
   onToggleTask: (task: Task) => void;
@@ -60,6 +64,7 @@ export function SpacesView({
   onDeleteSpace,
   onUpdateLifeGoals,
   onAddTaskFromGoal,
+  onAssignGoogleForSpace,
   onConnectGoogleForSpace,
   onSyncGoogleAccount,
   onToggleTask,
@@ -78,6 +83,7 @@ export function SpacesView({
   );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [linkingSpaceId, setLinkingSpaceId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Space | null>(null);
   const [moveTargetId, setMoveTargetId] = useState("");
   const [error, setError] = useState("");
@@ -676,46 +682,141 @@ export function SpacesView({
                   (a) =>
                     a.spaceIds?.includes(space.id) || a.spaceId === space.id
                 );
+                const isPicking = linkingSpaceId === space.id;
                 return (
-                  <div className="space-sync-row">
-                    {linkedAcc ? (
-                      <>
-                        <span className="pill" style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          <Calendar size={11} />
-                          {linkedAcc.email}
-                        </span>
-                        {onSyncGoogleAccount && (
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <div className="space-sync-row">
+                      {linkedAcc ? (
+                        <>
                           <button
                             type="button"
-                            className="btn-icon"
-                            title={`Sync ${space.name} (${linkedAcc.email})`}
+                            className="pill"
+                            style={{
+                              maxWidth: "100%",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              cursor: "pointer",
+                            }}
+                            title="Click to change or unlink Google Calendar"
                             onClick={() =>
-                              onSyncGoogleAccount(
-                                linkedAcc.accountId,
-                                space.name
-                              )
+                              setLinkingSpaceId(isPicking ? null : space.id)
                             }
-                            disabled={syncingCalendar}
                           >
-                            <RefreshCw
-                              size={13}
-                              className={syncingCalendar ? "spin" : ""}
-                            />
+                            <Calendar size={11} />
+                            {linkedAcc.email}
                           </button>
-                        )}
-                      </>
-                    ) : (
-                      onConnectGoogleForSpace && (
+                          <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                            {onConnectGoogleForSpace && (
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                title="Change or add Google Calendar link"
+                                onClick={() =>
+                                  setLinkingSpaceId(isPicking ? null : space.id)
+                                }
+                              >
+                                <Plus size={13} />
+                              </button>
+                            )}
+                            {onSyncGoogleAccount && (
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                title={`Sync ${space.name} (${linkedAcc.email})`}
+                                onClick={() =>
+                                  onSyncGoogleAccount(
+                                    linkedAcc.accountId,
+                                    space.name
+                                  )
+                                }
+                                disabled={syncingCalendar}
+                              >
+                                <RefreshCw
+                                  size={13}
+                                  className={syncingCalendar ? "spin" : ""}
+                                />
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      ) : (
                         <button
                           type="button"
                           className="btn-secondary"
                           style={{ padding: "4px 9px", fontSize: 11.5 }}
-                          onClick={() => onConnectGoogleForSpace(space.id)}
+                          onClick={() => {
+                            if (googleAccounts.length > 0 && onAssignGoogleForSpace) {
+                              setLinkingSpaceId(isPicking ? null : space.id);
+                            } else if (onConnectGoogleForSpace) {
+                              onConnectGoogleForSpace(space.id);
+                            }
+                          }}
                         >
-                          <Link2 size={11} />
-                          Link Google Calendar (optional)
+                          <Plus size={12} />
+                          Link Google Calendar
                         </button>
-                      )
+                      )}
+                    </div>
+
+                    {isPicking && (
+                      <div
+                        style={{
+                          display: "grid",
+                          gap: 6,
+                          padding: "8px 9px",
+                          borderRadius: 10,
+                          border: "1px solid var(--line-strong)",
+                          background: "var(--bg-elevated)",
+                        }}
+                      >
+                        {googleAccounts.length > 0 && onAssignGoogleForSpace && (
+                          <select
+                            className="select-pill"
+                            style={{ width: "100%", fontSize: 12 }}
+                            value={linkedAcc?.accountId || ""}
+                            onChange={async (e) => {
+                              const val = e.target.value;
+                              await onAssignGoogleForSpace(
+                                space.id,
+                                val ? val : null
+                              );
+                              setLinkingSpaceId(null);
+                            }}
+                          >
+                            <option value="">Unlinked (no dedicated calendar)</option>
+                            {googleAccounts.map((acc) => (
+                              <option key={acc.accountId} value={acc.accountId}>
+                                {acc.email}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <div style={{ display: "flex", gap: 6, justifyContent: "space-between" }}>
+                          {onConnectGoogleForSpace && (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: "4px 8px", fontSize: 11 }}
+                              onClick={() => {
+                                setLinkingSpaceId(null);
+                                onConnectGoogleForSpace(space.id);
+                              }}
+                            >
+                              <Link2 size={11} />
+                              + New Google account
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            style={{ width: 24, height: 24 }}
+                            onClick={() => setLinkingSpaceId(null)}
+                            aria-label="Close calendar picker"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 );
