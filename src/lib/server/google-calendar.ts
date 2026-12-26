@@ -274,13 +274,22 @@ export async function exchangeCodeAndStoreIntegration(
   // If spaceId was requested, detach that spaceId from any other account
   if (spaceId) {
     for (const other of allExisting) {
-      if (other.id !== accountId && other.spaceId === spaceId) {
+      if (other.id === accountId) continue;
+      const otherIds = getAccountSpaceIds(other);
+      if (otherIds.includes(spaceId)) {
+        const remaining = otherIds.filter((id) => id !== spaceId);
         await fsPatchFields(integrationDocPath(uid, other.id), {
-          spaceId: null,
+          spaceIds: remaining,
+          spaceId: remaining[0] ?? null,
         });
       }
     }
   }
+
+  const existingIds = matchingExisting ? getAccountSpaceIds(matchingExisting) : [];
+  const mergedSpaceIds = spaceId
+    ? Array.from(new Set([...existingIds, spaceId]))
+    : existingIds;
 
   const hasAnyMain = allExisting.some((a) => a.isMain && a.id !== accountId);
   const isMain = matchingExisting?.isMain ?? !hasAnyMain;
@@ -291,10 +300,8 @@ export async function exchangeCodeAndStoreIntegration(
     selectedCalendarId: matchingExisting?.selectedCalendarId || "primary",
     selectedCalendarName:
       matchingExisting?.selectedCalendarName || "Primary Calendar",
-    spaceId:
-      spaceId !== undefined
-        ? spaceId
-        : matchingExisting?.spaceId ?? null,
+    spaceId: mergedSpaceIds[0] ?? null,
+    spaceIds: mergedSpaceIds,
     isMain,
     mirrorToMain: false,
     syncTwoWay: matchingExisting?.syncTwoWay ?? true,
