@@ -394,6 +394,19 @@ export async function listGoogleCalendars(
     }
   );
   if (!res.ok) {
+    // When a user grants calendar.events (granular OAuth consent) without calendar.readonly,
+    // Google returns 403 on calendarList even though Primary Calendar sync works 100% fine.
+    // Gracefully fall back to Primary Calendar instead of showing a red error banner.
+    if (res.status === 403) {
+      return [
+        {
+          id: "primary",
+          summary: "Primary Calendar",
+          primary: true,
+          accessRole: "owner",
+        },
+      ];
+    }
     throw new Error(`Failed to fetch calendars (${res.status}).`);
   }
   const data = (await res.json()) as { items?: GoogleCalendarItem[] };
