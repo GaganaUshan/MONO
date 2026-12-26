@@ -431,6 +431,83 @@ export async function listGoogleCalendars(
   }));
 }
 
+function getLocalTodayKey(timezone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone || "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
+    const y = get("year");
+    const m = get("month");
+    const d = get("day");
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // fallback
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+function advanceRecurringDateToUpcoming(
+  startDate: string,
+  today: string,
+  recurrence: RecurrenceRule,
+  recurrenceDays: number[] | null,
+  recurrenceUntil: string | null
+): string | null {
+  if (recurrenceUntil && recurrenceUntil < today) return null;
+  if (startDate >= today) return startDate;
+  if (recurrence === "none") return null;
+
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const [ty, tm, td] = today.split("-").map(Number);
+  if (!sy || !sm || !sd || !ty || !tm || !td) return today;
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  const todayDt = new Date(ty, tm - 1, td);
+  let nextKey = today;
+
+  if (recurrence === "daily") {
+    nextKey = today;
+  } else if (recurrence === "weekly") {
+    const startDt = new Date(sy, sm - 1, sd);
+    const allowedDays =
+      Array.isArray(recurrenceDays) && recurrenceDays.length > 0
+        ? recurrenceDays
+        : [startDt.getDay()];
+    for (let offset = 0; offset < 7; offset++) {
+      const candidate = new Date(ty, tm - 1, td + offset);
+      if (allowedDays.includes(candidate.getDay())) {
+        nextKey = fmt(candidate);
+        break;
+      }
+    }
+  } else if (recurrence === "monthly") {
+    const thisMonthMax = new Date(ty, tm, 0).getDate();
+    const candidateThis = new Date(ty, tm - 1, Math.min(sd, thisMonthMax));
+    if (candidateThis >= todayDt) {
+      nextKey = fmt(candidateThis);
+    } else {
+      const nextMonthMax = new Date(ty, tm + 1, 0).getDate();
+      nextKey = fmt(new Date(ty, tm, Math.min(sd, nextMonthMax)));
+    }
+  } else if (recurrence === "yearly") {
+    const candidateThisYear = new Date(ty, sm - 1, sd);
+    nextKey =
+      candidateThisYear >= todayDt
+        ? fmt(candidateThisYear)
+        : fmt(new Date(ty + 1, sm - 1, sd));
+  }
+
+  if (recurrenceUntil && nextKey > recurrenceUntil) return null;
+  return nextKey;
+}
+
 function getAccountSpaceIds(acc: {
   spaceId?: string | null;
   spaceIds?: string[];
@@ -1318,11 +1395,24 @@ async function syncSingleAccount(params: {
             continue;
           }
 
+          const todayLocal = getLocalTodayKey(timezone);
+          const effectiveDueDate =
+            dueDate && recurrence !== "none" && dueDate < todayLocal
+              ? advanceRecurringDateToUpcoming(
+                  dueDate,
+                  todayLocal,
+                  recurrence,
+                  recurrenceDays,
+                  recurrenceUntil
+                )
+              : dueDate;
+
           const fieldsDiffer =
             cleanTitle !== linkedTask.title ||
             linkedTask.syncSource !== "google" ||
             linkedTask.googleEventId !== ev.id ||
-            (dueDate !== null && dueDate !== (linkedTask.dueDate ?? null)) ||
+            (effectiveDueDate !== null &&
+              effectiveDueDate !== (linkedTask.dueDate ?? null)) ||
             scheduledTime !== (linkedTask.scheduledTime ?? null) ||
             recurrence !== (linkedTask.recurrence || "none") ||
             (recurrenceUntil ?? null) !== (linkedTask.recurrenceUntil ?? null) ||
@@ -1333,7 +1423,7 @@ async function syncSingleAccount(params: {
             await fsPatchFields(`users/${uid}/tasks/${linkedTask.id}`, {
               title: cleanTitle,
               notes: ev.description ?? linkedTask.notes ?? "",
-              dueDate: dueDate ?? linkedTask.dueDate ?? null,
+              dueDate: effectiveDueDate ?? linkedTask.dueDate ?? null,
               scheduledTime: scheduledTime ?? null,
               recurrence,
               recurrenceDays,
@@ -1359,6 +1449,27 @@ async function syncSingleAccount(params: {
             pulled++;
           }
         } else if (dueDate) {
+          const todayLocal = getLocalTodayKey(timezone);
+          // Skip old past one-time Google events (or ended recurring series)
+          // so syncing never resurrects months-old overdue tasks!
+          if (recurrence === "none" && dueDate < todayLocal) {
+            continue;
+          }
+          if (recurrenceUntil && recurrenceUntil < todayLocal) {
+            continue;
+          }
+          const effectiveDueDate =
+            recurrence !== "none" && dueDate < todayLocal
+              ? advanceRecurringDateToUpcoming(
+                  dueDate,
+                  todayLocal,
+                  recurrence,
+                  recurrenceDays,
+                  recurrenceUntil
+                )
+              : dueDate;
+          if (!effectiveDueDate) continue;
+
           const now = new Date();
           const newTaskId = await fsCreateDoc(`users/${uid}/tasks`, {
             title: cleanTitle,
@@ -1366,7 +1477,7 @@ async function syncSingleAccount(params: {
             spaceId: defaultSpaceId,
             status: "scheduled",
             priority: "medium",
-            dueDate,
+            dueDate: effectiveDueDate,
             scheduledTime,
             recurrence,
             recurrenceDays,
