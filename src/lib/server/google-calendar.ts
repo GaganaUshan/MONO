@@ -214,7 +214,9 @@ export async function exchangeCodeAndStoreIntegration(
   });
 
   if (!tokenRes.ok) {
-    throw new Error(`Google token exchange failed: ${await tokenRes.text()}`);
+    throw new Error(
+      "Could not complete Google Calendar sign-in. Please try connecting again."
+    );
   }
 
   const tokens = (await tokenRes.json()) as {
@@ -394,10 +396,10 @@ export async function listGoogleCalendars(
     }
   );
   if (!res.ok) {
-    // When a user grants calendar.events (granular OAuth consent) without calendar.readonly,
-    // Google returns 403 on calendarList even though Primary Calendar sync works 100% fine.
-    // Gracefully fall back to Primary Calendar instead of showing a red error banner.
-    if (res.status === 403) {
+    // Gracefully fall back to Primary Calendar on granular OAuth consent (403)
+    // or transient Google API hiccups (5xx) so Settings never shows a false error banner
+    // when Primary Calendar syncing itself works cleanly.
+    if (res.status === 403 || res.status === 404 || res.status >= 500) {
       return [
         {
           id: "primary",
@@ -407,7 +409,9 @@ export async function listGoogleCalendars(
         },
       ];
     }
-    throw new Error(`Failed to fetch calendars (${res.status}).`);
+    throw new Error(
+      "Google Calendar session expired. Please disconnect and reconnect this account."
+    );
   }
   const data = (await res.json()) as { items?: GoogleCalendarItem[] };
   return (data.items || []).map((c) => ({
@@ -449,13 +453,26 @@ export async function getGoogleStatus(
 
   const accounts: GoogleAccountStatus[] = await Promise.all(
     stored.map(async (item, index) => {
-      let calendars: GoogleCalendarItem[] = [];
-      let lastError = item.lastError || null;
+      let calendars: GoogleCalendarItem[] = [
+        {
+          id: item.selectedCalendarId || "primary",
+          summary: item.selectedCalendarName || "Primary Calendar",
+          primary: (item.selectedCalendarId || "primary") === "primary",
+          accessRole: "owner",
+        },
+      ];
+      let lastError =
+        item.lastError && !/failed to fetch calendars/i.test(item.lastError)
+          ? item.lastError
+          : null;
       try {
-        calendars = await listGoogleCalendars(uid, item.id);
+        const fetched = await listGoogleCalendars(uid, item.id);
+        if (fetched.length > 0) calendars = fetched;
       } catch (err) {
         lastError =
-          err instanceof Error ? err.message : "Could not load calendars.";
+          err instanceof Error
+            ? err.message
+            : "Could not refresh Google Calendar list. Your primary calendar is still linked.";
       }
 
       const isMain = hasExplicitMain ? Boolean(item.isMain) : index === 0;
