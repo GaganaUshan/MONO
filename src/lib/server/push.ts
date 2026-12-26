@@ -159,6 +159,7 @@ interface StoredUserDoc extends Record<string, unknown> {
   timezone?: string;
   preferences?: Partial<UserPreferences>;
   lastDigestDate?: string;
+  lastBillReminderDate?: string;
 }
 
 export async function dispatchNotifications(
@@ -167,10 +168,12 @@ export async function dispatchNotifications(
   usersChecked: number;
   remindersSent: number;
   digestsSent: number;
+  billRemindersSent: number;
 }> {
   const users = await fsListCollection<StoredUserDoc>("users");
   let remindersSent = 0;
   let digestsSent = 0;
+  let billRemindersSent = 0;
 
   for (const userDoc of users) {
     const uid = userDoc.id;
@@ -268,6 +271,70 @@ export async function dispatchNotifications(
           }
         }
       }
+
+      // Morning Bill Due & Overdue Push Reminder (once per day after 8:00 AM local time)
+      if (
+        minutesSinceMidnight >= 8 * 60 &&
+        userDoc.lastBillReminderDate !== today
+      ) {
+        const financeDocs = await fsListCollection<Record<string, unknown>>(
+          `users/${uid}/finance_entries`
+        );
+        const unpaidExpenses = financeDocs.filter((f) => {
+          const type = f.type === "income" ? "income" : "expense";
+          const status = String(f.status || "");
+          const date = typeof f.date === "string" ? f.date : "";
+          return (
+            type === "expense" &&
+            (status === "to_be_paid" || status === "overdue") &&
+            Boolean(date) &&
+            date <= today
+          );
+        });
+
+        if (unpaidExpenses.length > 0) {
+          const currency = prefs.financeCurrency || "LKR";
+          const dueTodayBills = unpaidExpenses.filter(
+            (f) => String(f.date) === today
+          );
+          const overdueBills = unpaidExpenses.filter(
+            (f) => String(f.date) < today
+          );
+          const totalAmount = unpaidExpenses.reduce(
+            (sum, f) => sum + (Number(f.amount) || 0),
+            0
+          );
+          const parts: string[] = [];
+          if (dueTodayBills.length > 0) {
+            parts.push(
+              `${dueTodayBills.length} due today (${String(
+                dueTodayBills[0].title || "Bill"
+              )})`
+            );
+          }
+          if (overdueBills.length > 0) {
+            parts.push(`${overdueBills.length} overdue`);
+          }
+          const formattedTotal = `${currency} ${totalAmount.toLocaleString(
+            "en-US",
+            { maximumFractionDigits: 2 }
+          )}`;
+          const res = await sendPushToUser(uid, {
+            title: `MONO Finance — ${unpaidExpenses.length} Bill${
+              unpaidExpenses.length > 1 ? "s" : ""
+            } to Pay`,
+            body: `${parts.join(" · ")} — Total ${formattedTotal}`,
+            url: "/overview?view=finance",
+            tag: `mono-bills-${today}`,
+          });
+          if (res.sent > 0) {
+            await fsPatchFields(`users/${uid}`, {
+              lastBillReminderDate: today,
+            });
+            billRemindersSent += res.sent;
+          }
+        }
+      }
     }
 
     if ((mode === "digest" || mode === "all") && prefs.dailyDigestEnabled !== false) {
@@ -311,5 +378,10 @@ export async function dispatchNotifications(
     }
   }
 
-  return { usersChecked: users.length, remindersSent, digestsSent };
+  return {
+    usersChecked: users.length,
+    remindersSent,
+    digestsSent,
+    billRemindersSent,
+  };
 }

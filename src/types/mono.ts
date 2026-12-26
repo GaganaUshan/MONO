@@ -181,6 +181,7 @@ export interface UserPreferences {
   lifeGoals?: LifeGoal[];
   financeCategories?: string[];
   financeCurrency?: string;
+  financeBudgets?: Record<string, number>;
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 

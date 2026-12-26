@@ -17,6 +17,7 @@ import {
   Plus,
   Printer,
   Search,
+  ShieldAlert,
   Tag,
   Trash2,
   Wallet,
@@ -36,11 +37,13 @@ interface FinanceViewProps {
   loading: boolean;
   currency: string;
   customCategories: string[];
+  budgets: Record<string, number>;
   onCreateEntry: (payload: Omit<FinanceEntry, "id" | "createdAt" | "updatedAt">) => Promise<void>;
   onUpdateEntry: (id: string, patch: Partial<FinanceEntry>) => Promise<void>;
   onDeleteEntry: (id: string) => Promise<void>;
   onUpdateCurrency: (currency: string) => Promise<void>;
   onUpdateCategories: (categories: string[]) => Promise<void>;
+  onUpdateBudgets: (budgets: Record<string, number>) => Promise<void>;
 }
 
 type FinanceTab = "ledger" | "board" | "calendar" | "reports";
@@ -74,11 +77,13 @@ export function FinanceView({
   loading,
   currency,
   customCategories,
+  budgets,
   onCreateEntry,
   onUpdateEntry,
   onDeleteEntry,
   onUpdateCurrency,
   onUpdateCategories,
+  onUpdateBudgets,
 }: FinanceViewProps) {
   const today = todayKey();
   const [tab, setTab] = useState<FinanceTab>("ledger");
@@ -89,9 +94,12 @@ export function FinanceView({
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | FinanceStatus>("all");
 
-  // Custom categories manager
+  // Custom categories & monthly budgets managers
   const [showCatManager, setShowCatManager] = useState(false);
   const [newCatInput, setNewCatInput] = useState("");
+  const [showBudgetManager, setShowBudgetManager] = useState(false);
+  const [budgetCategory, setBudgetCategory] = useState("Food");
+  const [budgetAmount, setBudgetAmount] = useState("");
 
   // Add/Edit Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -255,6 +263,40 @@ export function FinanceView({
   const handleRemoveCustomCategory = async (cat: string) => {
     await onUpdateCategories(customCategories.filter((c) => c !== cat));
   };
+
+  const handleSaveBudget = async (e: FormEvent) => {
+    e.preventDefault();
+    const limit = Number(budgetAmount);
+    if (!budgetCategory || !Number.isFinite(limit) || limit <= 0) return;
+    await onUpdateBudgets({ ...budgets, [budgetCategory]: limit });
+    setBudgetAmount("");
+  };
+
+  const handleRemoveBudget = async (cat: string) => {
+    const next = { ...budgets };
+    delete next[cat];
+    await onUpdateBudgets(next);
+  };
+
+  // Live monthly spend per category vs user-defined monthly budget caps
+  const budgetStatuses = useMemo(() => {
+    const spentMap = new Map<string, number>();
+    for (const e of entries) {
+      if (e.type !== "expense" || e.status === "cancelled") continue;
+      if (!e.date.startsWith(monthPrefix)) continue;
+      spentMap.set(e.category, (spentMap.get(e.category) || 0) + e.amount);
+    }
+    return Object.entries(budgets)
+      .filter(([, limit]) => typeof limit === "number" && limit > 0)
+      .map(([cat, limit]) => {
+        const spent = spentMap.get(cat) || 0;
+        const pct = Math.round((spent / limit) * 100);
+        const level: "ok" | "warn" | "over" =
+          pct >= 100 ? "over" : pct >= 80 ? "warn" : "ok";
+        return { cat, limit, spent, pct, level };
+      })
+      .sort((a, b) => b.pct - a.pct);
+  }, [entries, budgets, monthPrefix]);
 
   const handleQuickSettle = async (entry: FinanceEntry) => {
     const nextStatus: FinanceStatus =
@@ -496,7 +538,23 @@ export function FinanceView({
             type="button"
             className="btn-secondary"
             style={{ padding: "6px 10px", fontSize: 12 }}
-            onClick={() => setShowCatManager((s) => !s)}
+            onClick={() => {
+              setShowBudgetManager((s) => !s);
+              setShowCatManager(false);
+            }}
+          >
+            <ShieldAlert size={13} />
+            Budgets
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ padding: "6px 10px", fontSize: 12 }}
+            onClick={() => {
+              setShowCatManager((s) => !s);
+              setShowBudgetManager(false);
+            }}
           >
             <Tag size={13} />
             Categories
@@ -512,6 +570,179 @@ export function FinanceView({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Monthly Budget Limits Manager */}
+      {showBudgetManager && (
+        <div className="panel no-print" style={{ display: "grid", gap: 10 }}>
+          <div className="panel-header" style={{ marginBottom: 0 }}>
+            <h2>
+              <ShieldAlert size={15} style={{ color: "var(--accent)" }} />
+              Monthly Budget Limits (Soft Cap per Category)
+            </h2>
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={() => setShowBudgetManager(false)}
+              aria-label="Close budgets"
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+            Set a monthly spending cap per category — MONO shows a warning bar once
+            you reach 80% and alerts you if you cross 100%.
+          </p>
+          <form
+            onSubmit={handleSaveBudget}
+            style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
+          >
+            <select
+              className="select-pill"
+              value={budgetCategory}
+              onChange={(e) => setBudgetCategory(e.target.value)}
+            >
+              {allCategories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              min="1"
+              step="any"
+              className="input"
+              style={{ flex: 1, minWidth: 150, padding: "8px 11px", fontSize: 13 }}
+              value={budgetAmount}
+              onChange={(e) => setBudgetAmount(e.target.value)}
+              placeholder={`Monthly cap in ${currency} (e.g. 30000)`}
+            />
+            <button
+              type="submit"
+              className="btn-primary-sm"
+              disabled={!budgetAmount || Number(budgetAmount) <= 0}
+            >
+              <Plus size={14} />
+              Set limit
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Live Monthly Budget Progress Bars (visible whenever budgets are configured) */}
+      {budgetStatuses.length > 0 && (
+        <div className="panel" style={{ display: "grid", gap: 10, padding: 14 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <ShieldAlert size={14} style={{ color: "var(--accent)" }} />
+              Monthly Budgets ({monthPrefix})
+            </strong>
+            <span className="muted" style={{ fontSize: 11.5 }}>
+              Warning at 80%
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gap: 10,
+            }}
+          >
+            {budgetStatuses.map((b) => {
+              const barColor =
+                b.level === "over"
+                  ? "var(--danger)"
+                  : b.level === "warn"
+                    ? "#f59e0b"
+                    : "var(--accent)";
+              return (
+                <div
+                  key={b.cat}
+                  style={{
+                    padding: "9px 11px",
+                    borderRadius: 11,
+                    border:
+                      b.level === "over"
+                        ? "1px solid rgba(248, 113, 113, 0.5)"
+                        : b.level === "warn"
+                          ? "1px solid rgba(245, 158, 11, 0.45)"
+                          : "1px solid var(--line)",
+                    background: "var(--bg-elevated)",
+                    display: "grid",
+                    gap: 5,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 6,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <strong>{b.cat}</strong>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          color:
+                            b.level === "over"
+                              ? "var(--danger)"
+                              : b.level === "warn"
+                                ? "#f59e0b"
+                                : "var(--accent-text)",
+                        }}
+                      >
+                        {b.pct}%{b.level === "over" ? " Over!" : b.level === "warn" ? " Warning" : ""}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-icon no-print"
+                        style={{ width: 20, height: 20 }}
+                        title={`Remove ${b.cat} budget`}
+                        onClick={() => handleRemoveBudget(b.cat)}
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      height: 6,
+                      borderRadius: 999,
+                      background: "var(--surface)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${Math.min(100, b.pct)}%`,
+                        height: "100%",
+                        background: barColor,
+                        transition: "width 0.2s ease",
+                      }}
+                    />
+                  </div>
+                  <span className="muted" style={{ fontSize: 11, fontFamily: "var(--font-mono)" }}>
+                    {formatMoney(b.spent, currency)} / {formatMoney(b.limit, currency)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Custom Categories Manager */}
       {showCatManager && (

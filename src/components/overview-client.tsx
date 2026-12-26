@@ -1935,6 +1935,7 @@ export function OverviewClient() {
             loading={financeLoading}
             currency={preferences.financeCurrency || "LKR"}
             customCategories={preferences.financeCategories || []}
+            budgets={preferences.financeBudgets || {}}
             onCreateEntry={handleCreateFinanceEntry}
             onUpdateEntry={handleUpdateFinanceEntry}
             onDeleteEntry={handleDeleteFinanceEntry}
@@ -1943,6 +1944,9 @@ export function OverviewClient() {
             }
             onUpdateCategories={(financeCategories) =>
               updatePreferences({ financeCategories })
+            }
+            onUpdateBudgets={(financeBudgets) =>
+              updatePreferences({ financeBudgets })
             }
           />
         )}

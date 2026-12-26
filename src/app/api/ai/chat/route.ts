@@ -62,6 +62,7 @@ const requestSchema = z.object({
           toBeReceivedTotal: z.number().default(0),
           overdueBills: z.array(z.string().max(120)).max(5).default([]),
           topExpenseCategories: z.array(z.string().max(80)).max(5).default([]),
+          budgetAlerts: z.array(z.string().max(120)).max(6).default([]),
         })
         .optional(),
     })
@@ -156,7 +157,8 @@ Conflicts today: ${sched.conflicts.length ? sched.conflicts.join("; ") : "None"}
     const financeBrief = fin
       ? `Finance (${fin.currency}, this month): Income ${fin.monthIncome}, Expenses ${fin.monthExpense}, Net ${fin.netBalance} | To be Paid: ${fin.toBePaidTotal}, To be Received: ${fin.toBeReceivedTotal}
 Top spending categories: ${fin.topExpenseCategories.length ? fin.topExpenseCategories.join(", ") : "None yet"}
-Overdue bills/receivables: ${fin.overdueBills.length ? fin.overdueBills.join("; ") : "None"}`
+Overdue bills/receivables: ${fin.overdueBills.length ? fin.overdueBills.join("; ") : "None"}
+Budget warnings (>=80%): ${fin.budgetAlerts.length ? fin.budgetAlerts.join("; ") : "None"}`
       : "Finance: No entries logged yet.";
 
     const systemInstruction = `${personaPrompt}

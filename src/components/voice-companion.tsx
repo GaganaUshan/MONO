@@ -775,6 +775,22 @@ export function VoiceCompanion({
       .slice(0, 4)
       .map(([cat, amt]) => `${cat}: ${currency} ${amt}`);
 
+    const budgets = preferences.financeBudgets || {};
+    const budgetAlerts = Object.entries(budgets)
+      .filter(([, limit]) => typeof limit === "number" && limit > 0)
+      .map(([cat, limit]) => {
+        const spent = spendByCat.get(cat) || 0;
+        const pct = Math.round((spent / limit) * 100);
+        return { cat, spent, limit, pct };
+      })
+      .filter((b) => b.pct >= 80)
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, 4)
+      .map(
+        (b) =>
+          `${b.cat} at ${b.pct}% (${currency} ${b.spent}/${b.limit})`
+      );
+
     const financeSummary =
       financeEntries.length > 0
         ? {
@@ -786,6 +802,7 @@ export function VoiceCompanion({
             toBeReceivedTotal,
             overdueBills: overdueBills.slice(0, 4),
             topExpenseCategories,
+            budgetAlerts,
           }
         : undefined;
 
@@ -802,7 +819,13 @@ export function VoiceCompanion({
       },
       financeSummary,
     };
-  }, [tasks, spaces, financeEntries, preferences.financeCurrency]);
+  }, [
+    tasks,
+    spaces,
+    financeEntries,
+    preferences.financeCurrency,
+    preferences.financeBudgets,
+  ]);
 
   const sendMessage = useCallback(
     async (rawText: string) => {
