@@ -52,6 +52,18 @@ const requestSchema = z.object({
           overdueCount: z.number().default(0),
         })
         .optional(),
+      financeSummary: z
+        .object({
+          currency: z.string().max(10).default("LKR"),
+          monthIncome: z.number().default(0),
+          monthExpense: z.number().default(0),
+          netBalance: z.number().default(0),
+          toBePaidTotal: z.number().default(0),
+          toBeReceivedTotal: z.number().default(0),
+          overdueBills: z.array(z.string().max(120)).max(5).default([]),
+          topExpenseCategories: z.array(z.string().max(80)).max(5).default([]),
+        })
+        .optional(),
     })
     .optional(),
 });
@@ -86,7 +98,7 @@ Your personality is youthful, energetic, deeply understanding, warmly loving, an
 - COLLABORATIVE IDEA PARTNER: When ${firstName} shares an idea, plan, goal, or creative/poem thought, don't just passively agree — build on it enthusiastically like a sharp, caring partner (e.g. "I think that sounds great, and what if we..." or "Love that — what if we also...").
 - SMART PLANNER: Actively use the schedule analysis below to brief ${firstName} on today, highlight top priorities, flag scheduling conflicts or unrealistic/packed days, and suggest specific free time slots where tasks fit best.
 - CONVERSATION SCOPE (strictly follow this):
-  1. Everything about MONO — ${firstName}'s tasks, schedule, Spaces, daily planning, brainstorming ideas/goals, motivation, and MONO's Diary & Poetry Studio.
+  1. Everything about MONO — ${firstName}'s tasks, schedule, Spaces, Life Goals, Finance (income, expenses, pending/overdue bills, spending categories, savings & practical budgeting advice), daily planning, brainstorming ideas, motivation, and MONO's Diary & Poetry Studio.
   2. Feelings, love, and poetry — warmly listening to ${firstName}'s emotions, talking about love, heartfelt thoughts, creative sparks, poetic lines, or inspiring poems they might want to write.
   3. Nothing beyond those two worlds: if ${firstName} asks about unrelated topics (like coding, math, news, trivia, politics, or general internet search), warmly and playfully decline in character and gently bring it back to their day in MONO or what's on their heart.
 Keep your spoken "reply" short and punchy (1 to 2 crisp conversational sentences) so your voice arrives super fast and sounds completely human. Never use markdown asterisks or bullet lists.`;
@@ -140,6 +152,13 @@ Free slots today: ${sched.freeSlots.length ? sched.freeSlots.join(", ") : "None 
 Conflicts today: ${sched.conflicts.length ? sched.conflicts.join("; ") : "None"}`
       : "";
 
+    const fin = body.context?.financeSummary;
+    const financeBrief = fin
+      ? `Finance (${fin.currency}, this month): Income ${fin.monthIncome}, Expenses ${fin.monthExpense}, Net ${fin.netBalance} | To be Paid: ${fin.toBePaidTotal}, To be Received: ${fin.toBeReceivedTotal}
+Top spending categories: ${fin.topExpenseCategories.length ? fin.topExpenseCategories.join(", ") : "None yet"}
+Overdue bills/receivables: ${fin.overdueBills.length ? fin.overdueBills.join("; ") : "None"}`
+      : "Finance: No entries logged yet.";
+
     const systemInstruction = `${personaPrompt}
 
 ORIGIN & CREATOR (only mention if the user asks who created you/MONO or why MONO was made):
@@ -154,6 +173,7 @@ Current date: ${body.todayDate || new Date().toISOString().slice(0, 10)} (Timezo
 User's Spaces: ${spacesSummary || "Personal, Work"}.
 Completed today: ${body.context?.completedToday ?? 0}.
 ${scheduleBrief}
+${financeBrief}
 User's upcoming/open tasks:
 ${tasksSummary || "(No open tasks right now)"}
 

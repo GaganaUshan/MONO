@@ -47,6 +47,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Wallet,
   X,
 } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
@@ -65,6 +66,7 @@ import {
 } from "@/lib/date-utils";
 import {
   DEFAULT_PREFERENCES,
+  FinanceEntry,
   GoogleIntegrationStatus,
   MonoBackupPayload,
   NavView,
@@ -81,6 +83,7 @@ import {
   taskInputSchema,
 } from "@/types/mono";
 import { CalendarView } from "./calendar-view";
+import { FinanceView } from "./finance-view";
 import { GuideModal } from "./guide-modal";
 import { InsightsView } from "./insights-view";
 import { LoadingScreen } from "./loading-screen";
@@ -109,6 +112,7 @@ const NAV_ITEMS: Array<{
   { id: "inbox", label: "Notes", icon: Feather },
   { id: "tasks", label: "Tasks", icon: ListTodo },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
+  { id: "finance", label: "Finance", icon: Wallet },
   { id: "spaces", label: "Spaces", icon: FolderKanban },
   { id: "insights", label: "Insights", icon: BarChart3 },
   { id: "reports", label: "Reports", icon: Archive },
@@ -123,6 +127,7 @@ const MOBILE_PRIMARY_NAV: NavView[] = [
 ];
 
 const MOBILE_MORE_VIEWS: NavView[] = [
+  "finance",
   "spaces",
   "insights",
   "reports",
@@ -136,6 +141,8 @@ export function OverviewClient() {
 
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [financeEntries, setFinanceEntries] = useState<FinanceEntry[]>([]);
+  const [financeLoading, setFinanceLoading] = useState(false);
   const [photoURL, setPhotoURL] = useState<string | null>(null);
   const [userDocLoaded, setUserDocLoaded] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
@@ -1000,6 +1007,108 @@ export function OverviewClient() {
     }
   };
 
+  const loadFinanceEntries = useCallback(async (u: User) => {
+    setFinanceLoading(true);
+    try {
+      const token = await u.getIdToken();
+      const res = await fetch("/api/finance", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { entries?: FinanceEntry[] };
+      setFinanceEntries(data.entries || []);
+    } catch {
+      // non-blocking
+    } finally {
+      setFinanceLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      loadFinanceEntries(user);
+    }
+  }, [user, loadFinanceEntries]);
+
+  const handleCreateFinanceEntry = async (
+    payload: Omit<FinanceEntry, "id" | "createdAt" | "updatedAt">
+  ) => {
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/finance", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { entry?: FinanceEntry; error?: string };
+      if (!res.ok || !data.entry) {
+        throw new Error(data.error || "Could not save finance entry.");
+      }
+      setFinanceEntries((prev) =>
+        [data.entry!, ...prev].sort((a, b) => b.date.localeCompare(a.date))
+      );
+      showToast("success", `Saved "${data.entry.title}".`);
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Could not save finance entry."
+      );
+    }
+  };
+
+  const handleUpdateFinanceEntry = async (
+    id: string,
+    patch: Partial<FinanceEntry>
+  ) => {
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/finance", {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ id, ...patch }),
+      });
+      if (!res.ok) throw new Error("Could not update finance entry.");
+      setFinanceEntries((prev) =>
+        prev
+          .map((e) => (e.id === id ? { ...e, ...patch } : e))
+          .sort((a, b) => b.date.localeCompare(a.date))
+      );
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Could not update finance entry."
+      );
+    }
+  };
+
+  const handleDeleteFinanceEntry = async (id: string) => {
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/finance?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Could not delete finance entry.");
+      setFinanceEntries((prev) => prev.filter((e) => e.id !== id));
+      showToast("success", "Finance entry deleted.");
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Could not delete finance entry."
+      );
+    }
+  };
+
   const handleSignOut = async () => {
     await signOut(auth);
     router.replace("/login");
@@ -1031,6 +1140,11 @@ export function OverviewClient() {
     calendar: {
       title: "Calendar",
       subtitle: "Month, week, day, and agenda views — including synced Google events.",
+    },
+    finance: {
+      title: "Finance",
+      subtitle:
+        "Track expenses, income, pending bills, calendar cashflow, Kanban statuses, and weekly/monthly/yearly reports.",
     },
     spaces: {
       title: "Spaces",
@@ -1815,6 +1929,25 @@ export function OverviewClient() {
           />
         )}
 
+        {/* VIEW: FINANCE */}
+        {activeView === "finance" && (
+          <FinanceView
+            entries={financeEntries}
+            loading={financeLoading}
+            currency={preferences.financeCurrency || "LKR"}
+            customCategories={preferences.financeCategories || []}
+            onCreateEntry={handleCreateFinanceEntry}
+            onUpdateEntry={handleUpdateFinanceEntry}
+            onDeleteEntry={handleDeleteFinanceEntry}
+            onUpdateCurrency={(currency) =>
+              updatePreferences({ financeCurrency: currency })
+            }
+            onUpdateCategories={(financeCategories) =>
+              updatePreferences({ financeCategories })
+            }
+          />
+        )}
+
         {/* VIEW: SPACES */}
         {activeView === "spaces" && (
           <SpacesView
@@ -2487,6 +2620,7 @@ export function OverviewClient() {
           preferences={preferences}
           tasks={tasks}
           spaces={spaces}
+          financeEntries={financeEntries}
           defaultSpaceId={quickSpaceId}
           autoOpen={autoOpenMino}
           openSignal={minoOpenSignal}

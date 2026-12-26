@@ -32,10 +32,56 @@ export type NavView =
   | "inbox"
   | "tasks"
   | "calendar"
+  | "finance"
   | "spaces"
   | "insights"
   | "reports"
   | "settings";
+
+export type FinanceType = "expense" | "income";
+export type FinanceStatus =
+  | "to_be_paid"
+  | "to_be_received"
+  | "paid"
+  | "received"
+  | "overdue"
+  | "cancelled";
+
+export const FINANCE_STATUS_LABELS: Record<FinanceStatus, string> = {
+  to_be_paid: "To be Paid",
+  to_be_received: "To be Received",
+  paid: "Paid",
+  received: "Received",
+  overdue: "Overdue",
+  cancelled: "Cancelled",
+};
+
+export const DEFAULT_FINANCE_CATEGORIES = [
+  "Food",
+  "Transport",
+  "Bills & Utilities",
+  "Shopping",
+  "Health",
+  "Entertainment",
+  "Salary",
+  "Freelance",
+  "Savings",
+  "Other",
+] as const;
+
+export interface FinanceEntry {
+  id: string;
+  title: string;
+  type: FinanceType;
+  amount: number;
+  category: string;
+  date: string; // YYYY-MM-DD
+  status: FinanceStatus;
+  notes?: string;
+  recurring?: "none" | "weekly" | "monthly" | "yearly";
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export type NoteVibe = "note" | "poem" | "journal" | "quote" | "idea";
 export type NoteFont = "sans" | "serif" | "mono";
@@ -133,6 +179,8 @@ export interface UserPreferences {
   aiWakeWordEnabled?: boolean;
   aiVoiceSpeed?: "fast" | "natural";
   lifeGoals?: LifeGoal[];
+  financeCategories?: string[];
+  financeCurrency?: string;
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 

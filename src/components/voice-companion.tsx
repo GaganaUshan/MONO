@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { isTaskOverdue, todayKey } from "@/lib/date-utils";
-import { Space, Task, TaskPriority, UserPreferences } from "@/types/mono";
+import { FinanceEntry, Space, Task, TaskPriority, UserPreferences } from "@/types/mono";
 
 export function MinoFaceIcon({ size = 22 }: { size?: number }) {
   return (
@@ -106,6 +106,7 @@ interface VoiceCompanionProps {
   preferences: UserPreferences;
   tasks: Task[];
   spaces: Space[];
+  financeEntries?: FinanceEntry[];
   defaultSpaceId: string;
   autoOpen?: boolean;
   openSignal?: number;
@@ -228,6 +229,7 @@ export function VoiceCompanion({
   preferences,
   tasks,
   spaces,
+  financeEntries = [],
   defaultSpaceId,
   autoOpen,
   openSignal,
@@ -733,6 +735,60 @@ export function VoiceCompanion({
       (t) => t.status === "completed" && t.dueDate === today
     ).length;
 
+    // Pre-compute compact Finance summary for Mino financial advice (0 extra latency)
+    const monthPrefix = today.slice(0, 7);
+    const currency = preferences.financeCurrency || "LKR";
+    let monthIncome = 0;
+    let monthExpense = 0;
+    let toBePaidTotal = 0;
+    let toBeReceivedTotal = 0;
+    const overdueBills: string[] = [];
+    const spendByCat = new Map<string, number>();
+
+    for (const f of financeEntries) {
+      if (f.status === "cancelled") continue;
+      const isOverdue =
+        f.status === "overdue" ||
+        ((f.status === "to_be_paid" || f.status === "to_be_received") &&
+          f.date < today);
+      if (isOverdue) {
+        overdueBills.push(`${f.title} (${currency} ${f.amount}, ${f.date})`);
+      }
+      if (f.type === "expense" && (f.status === "to_be_paid" || isOverdue)) {
+        toBePaidTotal += f.amount;
+      }
+      if (f.type === "income" && (f.status === "to_be_received" || isOverdue)) {
+        toBeReceivedTotal += f.amount;
+      }
+      if (f.date.startsWith(monthPrefix)) {
+        if (f.type === "income") {
+          monthIncome += f.amount;
+        } else {
+          monthExpense += f.amount;
+          spendByCat.set(f.category, (spendByCat.get(f.category) || 0) + f.amount);
+        }
+      }
+    }
+
+    const topExpenseCategories = Array.from(spendByCat.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([cat, amt]) => `${cat}: ${currency} ${amt}`);
+
+    const financeSummary =
+      financeEntries.length > 0
+        ? {
+            currency,
+            monthIncome,
+            monthExpense,
+            netBalance: monthIncome - monthExpense,
+            toBePaidTotal,
+            toBeReceivedTotal,
+            overdueBills: overdueBills.slice(0, 4),
+            topExpenseCategories,
+          }
+        : undefined;
+
     return {
       spaces: spaces.map((s) => ({ id: s.id, name: s.name })),
       openTasks,
@@ -744,8 +800,9 @@ export function VoiceCompanion({
         workloadStatus,
         overdueCount,
       },
+      financeSummary,
     };
-  }, [tasks, spaces]);
+  }, [tasks, spaces, financeEntries, preferences.financeCurrency]);
 
   const sendMessage = useCallback(
     async (rawText: string) => {
