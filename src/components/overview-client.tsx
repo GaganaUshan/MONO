@@ -1890,7 +1890,26 @@ export function OverviewClient() {
                   dueDate,
                   scheduledTime: scheduledTime ?? null,
                 });
-                showToast("success", "Task scheduled.");
+                const accounts = googleStatus?.accounts || [];
+                const targetAcc =
+                  accounts.find((a) => a.spaceId === spaceId) ||
+                  accounts.find((a) => !a.spaceId) ||
+                  accounts.find((a) => a.isMain) ||
+                  accounts[0];
+                if (googleStatus?.connected && targetAcc) {
+                  showToast(
+                    "success",
+                    `Task scheduled — syncing to ${
+                      targetAcc.email || "Google Calendar"
+                    }…`
+                  );
+                  void handleQuickCalendarSync(
+                    targetAcc.accountId,
+                    targetAcc.email || "Google Calendar"
+                  );
+                } else {
+                  showToast("success", "Task scheduled.");
+                }
               } catch (err) {
                 showToast("error", formatFirebaseError(err));
               }
