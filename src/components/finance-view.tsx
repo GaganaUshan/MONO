@@ -111,8 +111,9 @@ export function FinanceView({
   const [formDate, setFormDate] = useState(today);
   const [formStatus, setFormStatus] = useState<FinanceStatus>("paid");
   const [formRecurring, setFormRecurring] = useState<
-    "none" | "weekly" | "monthly" | "yearly"
+    "none" | "daily" | "weekly" | "monthly" | "yearly"
   >("none");
+  const [formEndDate, setFormEndDate] = useState("");
   const [formNotes, setFormNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -204,6 +205,7 @@ export function FinanceView({
     setFormDate(presetDate || today);
     setFormStatus(t === "income" ? "received" : "paid");
     setFormRecurring("none");
+    setFormEndDate("");
     setFormNotes("");
     setModalOpen(true);
   };
@@ -217,9 +219,35 @@ export function FinanceView({
     setFormDate(entry.date);
     setFormStatus(entry.status);
     setFormRecurring(entry.recurring || "none");
+    setFormEndDate("");
     setFormNotes(entry.notes || "");
     setModalOpen(true);
   };
+
+  const recurringPreviewCount = useMemo(() => {
+    if (editingId || formRecurring === "none" || !formEndDate || formEndDate <= formDate) {
+      return 1;
+    }
+    const [sy, sm, sd] = formDate.split("-").map(Number);
+    const [ey, em, ed] = formEndDate.split("-").map(Number);
+    if (!sy || !sm || !sd || !ey || !em || !ed) return 1;
+    const endDt = new Date(ey, em - 1, ed);
+    let cursor = new Date(sy, sm - 1, sd);
+    let count = 0;
+    while (cursor <= endDt && count < 31) {
+      count += 1;
+      if (formRecurring === "daily") {
+        cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
+      } else if (formRecurring === "weekly") {
+        cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 7);
+      } else if (formRecurring === "monthly") {
+        cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, sd);
+      } else {
+        cursor = new Date(cursor.getFullYear() + 1, cursor.getMonth(), sd);
+      }
+    }
+    return Math.max(1, count);
+  }, [editingId, formRecurring, formDate, formEndDate]);
 
   const handleSubmitEntry = async (e: FormEvent) => {
     e.preventDefault();
@@ -233,6 +261,10 @@ export function FinanceView({
         amount,
         category: formCategory.trim() || "Other",
         date: formDate || today,
+        endDate:
+          !editingId && formRecurring !== "none" && formEndDate > formDate
+            ? formEndDate
+            : null,
         status: formStatus,
         recurring: formRecurring,
         notes: formNotes.trim(),
@@ -1671,23 +1703,63 @@ export function FinanceView({
                 </div>
               </div>
 
-              <div className="field" style={{ margin: 0 }}>
-                <label htmlFor="fin-rec">Repeats</label>
-                <select
-                  id="fin-rec"
-                  value={formRecurring}
-                  onChange={(e) =>
-                    setFormRecurring(
-                      e.target.value as "none" | "weekly" | "monthly" | "yearly"
-                    )
-                  }
-                >
-                  <option value="none">One-time</option>
-                  <option value="weekly">Weekly</option>
-                  <option value="monthly">Monthly</option>
-                  <option value="yearly">Yearly</option>
-                </select>
+              <div className="drawer-grid-2">
+                <div className="field" style={{ margin: 0 }}>
+                  <label htmlFor="fin-rec">Repeats</label>
+                  <select
+                    id="fin-rec"
+                    value={formRecurring}
+                    onChange={(e) =>
+                      setFormRecurring(
+                        e.target.value as
+                          | "none"
+                          | "daily"
+                          | "weekly"
+                          | "monthly"
+                          | "yearly"
+                      )
+                    }
+                  >
+                    <option value="none">One-time</option>
+                    <option value="daily">Daily (Date range)</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                    <option value="yearly">Yearly</option>
+                  </select>
+                </div>
+
+                {!editingId && formRecurring !== "none" && (
+                  <div className="field" style={{ margin: 0 }}>
+                    <label htmlFor="fin-end-date">Until date (optional)</label>
+                    <input
+                      id="fin-end-date"
+                      type="date"
+                      min={formDate}
+                      value={formEndDate}
+                      onChange={(e) => setFormEndDate(e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
+
+              {!editingId && recurringPreviewCount > 1 && (
+                <div
+                  className="pill"
+                  style={{
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent-text)",
+                    padding: "6px 10px",
+                    fontSize: 12,
+                  }}
+                >
+                  Will create <strong>{recurringPreviewCount} entries</strong> (
+                  {formDate} → {formEndDate}) · Total{" "}
+                  {formatMoney(
+                    (Number(formAmount) || 0) * recurringPreviewCount,
+                    currency
+                  )}
+                </div>
+              )}
 
               <div className="field" style={{ margin: 0 }}>
                 <label htmlFor="fin-notes">Notes (optional)</label>

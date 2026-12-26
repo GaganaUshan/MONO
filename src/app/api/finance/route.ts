@@ -18,7 +18,7 @@ const STATUS_ENUM = z.enum([
   "overdue",
   "cancelled",
 ]);
-const RECURRING_ENUM = z.enum(["none", "weekly", "monthly", "yearly"]);
+const RECURRING_ENUM = z.enum(["none", "daily", "weekly", "monthly", "yearly"]);
 
 const createSchema = z.object({
   title: z.string().trim().min(1).max(160),
@@ -26,10 +26,51 @@ const createSchema = z.object({
   amount: z.number().finite().min(0).max(1_000_000_000),
   category: z.string().trim().min(1).max(60).default("Other"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
   status: STATUS_ENUM.optional(),
   notes: z.string().max(2000).default(""),
   recurring: RECURRING_ENUM.default("none"),
 });
+
+function expandRecurringDates(
+  startDate: string,
+  endDate: string | null | undefined,
+  recurring: "none" | "daily" | "weekly" | "monthly" | "yearly",
+  maxEntries = 31
+): string[] {
+  if (!endDate || recurring === "none" || endDate <= startDate) {
+    return [startDate];
+  }
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const [ey, em, ed] = endDate.split("-").map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return [startDate];
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  const endDt = new Date(ey, em - 1, ed);
+  const dates: string[] = [];
+  let cursor = new Date(sy, sm - 1, sd);
+
+  while (cursor <= endDt && dates.length < maxEntries) {
+    dates.push(fmt(cursor));
+    if (recurring === "daily") {
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
+    } else if (recurring === "weekly") {
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 7);
+    } else if (recurring === "monthly") {
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, sd);
+    } else {
+      cursor = new Date(cursor.getFullYear() + 1, cursor.getMonth(), sd);
+    }
+  }
+  return dates.length > 0 ? dates : [startDate];
+}
 
 const patchSchema = z.object({
   id: z.string().min(1),
@@ -76,11 +117,11 @@ export async function GET(req: NextRequest) {
           ? (rawStatus as FinanceStatus)
           : defaultStatus;
         const rawRec = String(d.recurring || "none");
-        const recurring = (["none", "weekly", "monthly", "yearly"].includes(
+        const recurring = (["none", "daily", "weekly", "monthly", "yearly"].includes(
           rawRec
         )
           ? rawRec
-          : "none") as "none" | "weekly" | "monthly" | "yearly";
+          : "none") as "none" | "daily" | "weekly" | "monthly" | "yearly";
 
         return {
           id: d.id,
@@ -124,33 +165,43 @@ export async function POST(req: NextRequest) {
     const status: FinanceStatus =
       body.status || (body.type === "income" ? "received" : "paid");
 
-    const id = await fsCreateDoc(`users/${uid}/finance_entries`, {
-      title: body.title,
-      type: body.type,
-      amount: body.amount,
-      category: body.category,
-      date: body.date,
-      status,
-      notes: body.notes,
-      recurring: body.recurring,
-      createdAt: now,
-      updatedAt: now,
-    });
+    const dates = expandRecurringDates(
+      body.date,
+      body.endDate,
+      body.recurring,
+      31
+    );
 
-    const entry: FinanceEntry = {
-      id,
-      title: body.title,
-      type: body.type,
-      amount: body.amount,
-      category: body.category,
-      date: body.date,
-      status,
-      notes: body.notes,
-      recurring: body.recurring,
-      createdAt: now,
-      updatedAt: now,
-    };
-    return NextResponse.json({ entry });
+    const created: FinanceEntry[] = [];
+    for (const entryDate of dates) {
+      const id = await fsCreateDoc(`users/${uid}/finance_entries`, {
+        title: body.title,
+        type: body.type,
+        amount: body.amount,
+        category: body.category,
+        date: entryDate,
+        status,
+        notes: body.notes,
+        recurring: body.recurring,
+        createdAt: now,
+        updatedAt: now,
+      });
+      created.push({
+        id,
+        title: body.title,
+        type: body.type,
+        amount: body.amount,
+        category: body.category,
+        date: entryDate,
+        status,
+        notes: body.notes,
+        recurring: body.recurring,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    return NextResponse.json({ entry: created[0], entries: created });
   } catch (err) {
     const msg =
       err instanceof Error ? err.message : "Failed to create finance entry.";

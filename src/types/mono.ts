@@ -78,7 +78,8 @@ export interface FinanceEntry {
   date: string; // YYYY-MM-DD
   status: FinanceStatus;
   notes?: string;
-  recurring?: "none" | "weekly" | "monthly" | "yearly";
+  recurring?: "none" | "daily" | "weekly" | "monthly" | "yearly";
+  endDate?: string | null; // Optional range end date (YYYY-MM-DD)
   createdAt?: string;
   updatedAt?: string;
 }

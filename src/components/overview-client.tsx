@@ -1044,14 +1044,29 @@ export function OverviewClient() {
         },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { entry?: FinanceEntry; error?: string };
-      if (!res.ok || !data.entry) {
+      const data = (await res.json()) as {
+        entry?: FinanceEntry;
+        entries?: FinanceEntry[];
+        error?: string;
+      };
+      const added =
+        Array.isArray(data.entries) && data.entries.length > 0
+          ? data.entries
+          : data.entry
+            ? [data.entry]
+            : [];
+      if (!res.ok || added.length === 0) {
         throw new Error(data.error || "Could not save finance entry.");
       }
       setFinanceEntries((prev) =>
-        [data.entry!, ...prev].sort((a, b) => b.date.localeCompare(a.date))
+        [...added, ...prev].sort((a, b) => b.date.localeCompare(a.date))
       );
-      showToast("success", `Saved "${data.entry.title}".`);
+      showToast(
+        "success",
+        added.length > 1
+          ? `Saved ${added.length} recurring entries for "${added[0].title}".`
+          : `Saved "${added[0].title}".`
+      );
     } catch (err) {
       showToast(
         "error",
