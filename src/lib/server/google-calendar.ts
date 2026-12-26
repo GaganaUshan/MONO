@@ -31,6 +31,7 @@ interface StoredGoogleIntegration extends Record<string, unknown> {
   selectedCalendarId: string | null;
   selectedCalendarName: string | null;
   spaceId?: string | null;
+  spaceIds?: string[];
   isMain?: boolean;
   mirrorToMain?: boolean;
   syncTwoWay: boolean;
@@ -423,6 +424,23 @@ export async function listGoogleCalendars(
   }));
 }
 
+function getAccountSpaceIds(acc: {
+  spaceId?: string | null;
+  spaceIds?: string[];
+}): string[] {
+  if (Array.isArray(acc.spaceIds) && acc.spaceIds.length > 0) {
+    return Array.from(
+      new Set(
+        acc.spaceIds.filter((s): s is string => typeof s === "string" && s.length > 0)
+      )
+    );
+  }
+  if (typeof acc.spaceId === "string" && acc.spaceId.length > 0) {
+    return [acc.spaceId];
+  }
+  return [];
+}
+
 export async function getGoogleStatus(
   uid: string
 ): Promise<GoogleIntegrationStatus> {
@@ -476,12 +494,14 @@ export async function getGoogleStatus(
       }
 
       const isMain = hasExplicitMain ? Boolean(item.isMain) : index === 0;
+      const spaceIds = getAccountSpaceIds(item);
       return {
         accountId: item.id,
         email: item.email || "",
         selectedCalendarId: item.selectedCalendarId || "primary",
         selectedCalendarName: item.selectedCalendarName || "Primary Calendar",
-        spaceId: item.spaceId ?? null,
+        spaceId: spaceIds[0] ?? null,
+        spaceIds,
         isMain,
         mirrorToMain: false,
         syncTwoWay: item.syncTwoWay ?? true,
@@ -533,6 +553,7 @@ export async function updateGooglePreferences(
     selectedCalendarId?: string;
     selectedCalendarName?: string;
     spaceId?: string | null;
+    spaceIds?: string[];
     syncTwoWay?: boolean;
     isMain?: boolean;
     mirrorToMain?: boolean;
@@ -557,11 +578,31 @@ export async function updateGooglePreferences(
     }
   }
 
-  if (updates.spaceId) {
+  const nextSpaceIds: string[] | undefined =
+    updates.spaceIds !== undefined
+      ? Array.from(
+          new Set(
+            updates.spaceIds.filter(
+              (s): s is string => typeof s === "string" && s.length > 0
+            )
+          )
+        )
+      : updates.spaceId !== undefined
+        ? updates.spaceId
+          ? [updates.spaceId]
+          : []
+        : undefined;
+
+  if (nextSpaceIds && nextSpaceIds.length > 0) {
+    const claimed = new Set(nextSpaceIds);
     for (const other of all) {
-      if (other.id !== target.id && other.spaceId === updates.spaceId) {
+      if (other.id === target.id) continue;
+      const otherIds = getAccountSpaceIds(other);
+      const remaining = otherIds.filter((id) => !claimed.has(id));
+      if (remaining.length !== otherIds.length) {
         await fsPatchFields(integrationDocPath(uid, other.id), {
-          spaceId: null,
+          spaceIds: remaining,
+          spaceId: remaining[0] ?? null,
         });
       }
     }
@@ -578,8 +619,9 @@ export async function updateGooglePreferences(
   if (updates.selectedCalendarName !== undefined) {
     patch.selectedCalendarName = updates.selectedCalendarName;
   }
-  if (updates.spaceId !== undefined) {
-    patch.spaceId = updates.spaceId;
+  if (nextSpaceIds !== undefined) {
+    patch.spaceIds = nextSpaceIds;
+    patch.spaceId = nextSpaceIds[0] ?? null;
   }
   if (updates.syncTwoWay !== undefined) {
     patch.syncTwoWay = updates.syncTwoWay;
@@ -774,22 +816,21 @@ async function syncSingleAccount(params: {
   ]);
 
   const spaceNameById = new Map(spaces.map((s) => [s.id, s.name]));
-  const defaultSpaceId = integration.spaceId || spaces[0]?.id || "personal";
+  const accountSpaceIds = getAccountSpaceIds(integration);
+  const defaultSpaceId = accountSpaceIds[0] || spaces[0]?.id || "personal";
 
   // Determine which spaces have dedicated linked Google accounts
   const boundSpaceIds = new Set(
-    allAccounts
-      .map((a) => a.spaceId)
-      .filter((s): s is string => typeof s === "string" && s.length > 0)
+    allAccounts.flatMap((a) => getAccountSpaceIds(a))
   );
 
   // Tasks eligible for THIS account:
-  // - If account is bound to a specific spaceId -> only tasks in that space
-  // - If account is unbound (spaceId == null) -> tasks in spaces that do NOT have another dedicated account
+  // - If account is bound to 1 or more spaceIds -> tasks in any of those spaces
+  // - If account is unbound (spaceIds empty) -> tasks in spaces that do NOT have another dedicated account
   const eligibleTasks = tasks.filter((t) => {
     if (!t.dueDate || t.archived) return false;
-    if (integration.spaceId) {
-      return t.spaceId === integration.spaceId;
+    if (accountSpaceIds.length > 0) {
+      return accountSpaceIds.includes(t.spaceId);
     }
     return !boundSpaceIds.has(t.spaceId);
   });

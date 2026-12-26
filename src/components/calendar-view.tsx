@@ -157,8 +157,14 @@ export function CalendarView({
     const map = new Map<string, GoogleAccountStatus>();
     const mainAcc = googleAccounts.find((a) => a.isMain) || null;
     for (const acc of googleAccounts) {
-      if (acc.spaceId) {
-        map.set(acc.spaceId, acc);
+      const ids =
+        Array.isArray(acc.spaceIds) && acc.spaceIds.length > 0
+          ? acc.spaceIds
+          : acc.spaceId
+            ? [acc.spaceId]
+            : [];
+      for (const sid of ids) {
+        map.set(sid, acc);
       }
     }
     if (mainAcc) {

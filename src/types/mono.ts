@@ -237,6 +237,7 @@ export interface GoogleAccountStatus {
   selectedCalendarId: string;
   selectedCalendarName: string;
   spaceId: string | null;
+  spaceIds: string[];
   isMain: boolean;
   mirrorToMain: boolean;
   syncTwoWay: boolean;

@@ -1892,8 +1892,13 @@ export function OverviewClient() {
                 });
                 const accounts = googleStatus?.accounts || [];
                 const targetAcc =
-                  accounts.find((a) => a.spaceId === spaceId) ||
-                  accounts.find((a) => !a.spaceId) ||
+                  accounts.find(
+                    (a) =>
+                      a.spaceIds?.includes(spaceId) || a.spaceId === spaceId
+                  ) ||
+                  accounts.find(
+                    (a) => (!a.spaceIds || a.spaceIds.length === 0) && !a.spaceId
+                  ) ||
                   accounts.find((a) => a.isMain) ||
                   accounts[0];
                 if (googleStatus?.connected && targetAcc) {

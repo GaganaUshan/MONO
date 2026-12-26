@@ -673,7 +673,8 @@ export function SpacesView({
 
               {(() => {
                 const linkedAcc = googleAccounts.find(
-                  (a) => a.spaceId === space.id
+                  (a) =>
+                    a.spaceIds?.includes(space.id) || a.spaceId === space.id
                 );
                 return (
                   <div className="space-sync-row">

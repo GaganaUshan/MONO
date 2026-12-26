@@ -11,6 +11,7 @@ const patchSchema = z.object({
   selectedCalendarId: z.string().min(1).optional(),
   selectedCalendarName: z.string().min(1).optional(),
   spaceId: z.string().nullable().optional(),
+  spaceIds: z.array(z.string().min(1)).max(50).optional(),
   syncTwoWay: z.boolean().optional(),
   isMain: z.boolean().optional(),
   mirrorToMain: z.boolean().optional(),

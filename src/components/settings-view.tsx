@@ -419,6 +419,7 @@ export function SettingsView({
       selectedCalendarId?: string;
       selectedCalendarName?: string;
       spaceId?: string | null;
+      spaceIds?: string[];
       syncTwoWay?: boolean;
       isMain?: boolean;
       mirrorToMain?: boolean;
@@ -1303,28 +1304,77 @@ export function SettingsView({
 
                   <div className="drawer-grid-2">
                     <div className="field" style={{ margin: 0 }}>
-                      <label htmlFor={`space-${acc.accountId}`}>
-                        Assigned Space
+                      <label>
+                        Assigned Spaces (select 1 or more)
                       </label>
-                      <select
-                        id={`space-${acc.accountId}`}
-                        value={acc.spaceId || ""}
-                        onChange={(e) =>
-                          handleUpdateAccount(
-                            acc.accountId,
-                            { spaceId: e.target.value || null },
-                            "Space assignment updated."
-                          )
-                        }
-                        disabled={googleBusy}
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 6,
+                          paddingTop: 2,
+                        }}
                       >
-                        <option value="">All unlinked spaces</option>
-                        {spaces.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
+                        {(() => {
+                          const assigned =
+                            Array.isArray(acc.spaceIds) && acc.spaceIds.length > 0
+                              ? acc.spaceIds
+                              : acc.spaceId
+                                ? [acc.spaceId]
+                                : [];
+                          const allUnlinked = assigned.length === 0;
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                className={
+                                  allUnlinked ? "btn-primary-sm" : "btn-secondary"
+                                }
+                                style={{ padding: "5px 10px", fontSize: 11.5 }}
+                                disabled={googleBusy}
+                                onClick={() =>
+                                  handleUpdateAccount(
+                                    acc.accountId,
+                                    { spaceIds: [] },
+                                    "Set to sync all unlinked spaces."
+                                  )
+                                }
+                              >
+                                All unlinked
+                              </button>
+                              {spaces.map((s) => {
+                                const active = assigned.includes(s.id);
+                                return (
+                                  <button
+                                    key={s.id}
+                                    type="button"
+                                    className={
+                                      active ? "btn-primary-sm" : "btn-secondary"
+                                    }
+                                    style={{ padding: "5px 10px", fontSize: 11.5 }}
+                                    disabled={googleBusy}
+                                    onClick={() => {
+                                      const nextIds = active
+                                        ? assigned.filter((id) => id !== s.id)
+                                        : [...assigned, s.id];
+                                      handleUpdateAccount(
+                                        acc.accountId,
+                                        { spaceIds: nextIds },
+                                        nextIds.length > 0
+                                          ? `Synced ${nextIds.length} space(s) to ${acc.email || "account"}.`
+                                          : "Set to sync all unlinked spaces."
+                                      );
+                                    }}
+                                  >
+                                    {active ? "✓ " : ""}
+                                    {s.name}
+                                  </button>
+                                );
+                              })}
+                            </>
+                          );
+                        })()}
+                      </div>
                     </div>
 
                     <div className="field" style={{ margin: 0 }}>
