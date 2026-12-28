@@ -373,18 +373,55 @@ export function FinanceView({
   const entriesByDate = useMemo(() => {
     const map = new Map<
       string,
-      { items: FinanceEntry[]; income: number; expense: number }
+      {
+        items: FinanceEntry[];
+        forecasts: FinanceForecastItem[];
+        events: FinanceEventBudget[];
+        income: number;
+        expense: number;
+      }
     >();
+    const getBucket = (dateKey: string) => {
+      const existing = map.get(dateKey);
+      if (existing) return existing;
+      const fresh = {
+        items: [] as FinanceEntry[],
+        forecasts: [] as FinanceForecastItem[],
+        events: [] as FinanceEventBudget[],
+        income: 0,
+        expense: 0,
+      };
+      map.set(dateKey, fresh);
+      return fresh;
+    };
+
     for (const e of entries) {
       if (e.status === "cancelled") continue;
-      const bucket = map.get(e.date) || { items: [], income: 0, expense: 0 };
+      const bucket = getBucket(e.date);
       bucket.items.push(e);
       if (e.type === "income") bucket.income += e.amount;
       else bucket.expense += e.amount;
-      map.set(e.date, bucket);
     }
+
+    for (const fc of forecasts) {
+      if (fc.convertedToLedger) continue;
+      const key = /^\d{4}-\d{2}-\d{2}$/.test(fc.targetMonth)
+        ? fc.targetMonth
+        : /^\d{4}-\d{2}$/.test(fc.targetMonth)
+          ? `${fc.targetMonth}-01`
+          : null;
+      if (!key) continue;
+      getBucket(key).forecasts.push(fc);
+    }
+
+    for (const ev of events) {
+      if (ev.date && /^\d{4}-\d{2}-\d{2}$/.test(ev.date)) {
+        getBucket(ev.date).events.push(ev);
+      }
+    }
+
     return map;
-  }, [entries]);
+  }, [entries, forecasts, events]);
 
   // Report aggregation (Weekly / Monthly / Yearly)
   const reportData = useMemo(() => {
@@ -1183,6 +1220,8 @@ export function FinanceView({
       {tab === "calendar" && (() => {
         const selectedBucket = entriesByDate.get(selectedCalDate) || {
           items: [],
+          forecasts: [],
+          events: [],
           income: 0,
           expense: 0,
         };
@@ -1282,6 +1321,15 @@ export function FinanceView({
                           -{b.expense >= 1000 ? `${(b.expense / 1000).toFixed(1)}k` : b.expense}
                         </span>
                       )}
+                      {b && (b.forecasts.length > 0 || b.events.length > 0) && (
+                        <span
+                          className="finance-cal-chip"
+                          style={{ color: "var(--accent-text)" }}
+                        >
+                          ★ {b.forecasts.length + b.events.length} plan
+                          {b.forecasts.length + b.events.length > 1 ? "s" : ""}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1311,9 +1359,11 @@ export function FinanceView({
                 </span>
               </div>
 
-              {selectedBucket.items.length === 0 ? (
+              {selectedBucket.items.length === 0 &&
+              selectedBucket.forecasts.length === 0 &&
+              selectedBucket.events.length === 0 ? (
                 <div className="empty-state">
-                  No expenses or income logged for {selectedCalDate}.
+                  No expenses, income, or planned forecasts for {selectedCalDate}.
                 </div>
               ) : (
                 <div style={{ display: "grid", gap: 8 }}>
@@ -1347,6 +1397,132 @@ export function FinanceView({
                           <span className="pill">{e.category}</span>
                           <span className={`pill finance-status-${eff}`}>
                             {FINANCE_STATUS_LABELS[eff]}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {selectedBucket.forecasts.map((fc) => (
+                    <div
+                      key={fc.id}
+                      className="kanban-card"
+                      style={{
+                        borderColor: "var(--accent-border)",
+                        cursor: "default",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: 8,
+                        }}
+                      >
+                        <strong style={{ fontSize: 13 }}>{fc.title}</strong>
+                        <strong
+                          className={`finance-amount ${
+                            fc.type === "income" ? "is-income" : "is-expense"
+                          }`}
+                        >
+                          {fc.type === "income" ? "+" : "-"}
+                          {formatMoney(fc.estimatedAmount, currency)}
+                        </strong>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 6,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <div className="kanban-card-meta">
+                          <span
+                            className="pill"
+                            style={{
+                              borderColor: "var(--accent-border)",
+                              color: "var(--accent-text)",
+                            }}
+                          >
+                            ★ Forecast
+                          </span>
+                          <span className="pill">{fc.category}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: "3px 8px", fontSize: 10.5 }}
+                          onClick={async () => {
+                            await onCreateEntry({
+                              title: fc.title,
+                              type: fc.type,
+                              amount: fc.estimatedAmount,
+                              category: fc.category,
+                              date: selectedCalDate,
+                              status:
+                                fc.type === "income"
+                                  ? "to_be_received"
+                                  : "to_be_paid",
+                              recurring: "none",
+                              notes: fc.notes || "Moved from Future Forecast",
+                            });
+                            await onUpdateForecasts(
+                              forecasts.map((f) =>
+                                f.id === fc.id
+                                  ? { ...f, convertedToLedger: true }
+                                  : f
+                              )
+                            );
+                          }}
+                        >
+                          To Ledger
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {selectedBucket.events.map((ev) => {
+                    const allocated = ev.items.reduce(
+                      (s, i) => s + i.amount,
+                      0
+                    );
+                    return (
+                      <div
+                        key={ev.id}
+                        className="kanban-card"
+                        style={{
+                          borderColor: "var(--accent-border)",
+                          cursor: "pointer",
+                        }}
+                        onClick={() => setTab("planner")}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: 8,
+                          }}
+                        >
+                          <strong style={{ fontSize: 13 }}>{ev.title}</strong>
+                          <strong className="finance-amount">
+                            {formatMoney(ev.totalBudget, currency)}
+                          </strong>
+                        </div>
+                        <div className="kanban-card-meta">
+                          <span
+                            className="pill"
+                            style={{
+                              borderColor: "var(--accent-border)",
+                              color: "var(--accent-text)",
+                            }}
+                          >
+                            ★ Event Budget
+                          </span>
+                          <span className="muted">
+                            {formatMoney(allocated, currency)} allocated ·{" "}
+                            {ev.items.length} item(s)
                           </span>
                         </div>
                       </div>
