@@ -96,6 +96,7 @@ import { SpacesView } from "./spaces-view";
 import { TaskDrawer } from "./task-drawer";
 import { TaskRow } from "./task-row";
 import { TasksTab, TasksView } from "./tasks-view";
+import { UpdateAnnouncementModal } from "./update-announcement-modal";
 import { MinoFaceIcon, VoiceCompanion } from "./voice-companion";
 
 interface ToastState {
@@ -148,6 +149,14 @@ export function OverviewClient() {
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [forceOnboarding, setForceOnboarding] = useState(false);
+  const [announcementDismissed, setAnnouncementDismissed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return localStorage.getItem("mono_seen_announcement_finance_v1") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [autoOpenMino, setAutoOpenMino] = useState(false);
   const [minoOpenSignal, setMinoOpenSignal] = useState(0);
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
@@ -1975,6 +1984,9 @@ export function OverviewClient() {
             currency={preferences.financeCurrency || "LKR"}
             customCategories={preferences.financeCategories || []}
             budgets={preferences.financeBudgets || {}}
+            plan={preferences.financePlan}
+            forecasts={preferences.financeForecasts || []}
+            events={preferences.financeEvents || []}
             onCreateEntry={handleCreateFinanceEntry}
             onUpdateEntry={handleUpdateFinanceEntry}
             onDeleteEntry={handleDeleteFinanceEntry}
@@ -1986,6 +1998,15 @@ export function OverviewClient() {
             }
             onUpdateBudgets={(financeBudgets) =>
               updatePreferences({ financeBudgets })
+            }
+            onUpdatePlan={(financePlan) =>
+              updatePreferences({ financePlan })
+            }
+            onUpdateForecasts={(financeForecasts) =>
+              updatePreferences({ financeForecasts })
+            }
+            onUpdateEvents={(financeEvents) =>
+              updatePreferences({ financeEvents })
             }
           />
         )}
@@ -2722,6 +2743,45 @@ export function OverviewClient() {
           onReplayOnboarding={() => setForceOnboarding(true)}
         />
       )}
+
+      {/* One-time "He made it for you." Finance & Forecast update announcement */}
+      {userDocLoaded &&
+        preferences.onboardingCompleted !== false &&
+        !forceOnboarding &&
+        !announcementDismissed &&
+        !preferences.seenAnnouncements?.financeForecastV1 && (
+          <UpdateAnnouncementModal
+            onDismiss={() => {
+              setAnnouncementDismissed(true);
+              try {
+                localStorage.setItem("mono_seen_announcement_finance_v1", "1");
+              } catch {
+                // ignore
+              }
+              void updatePreferences({
+                seenAnnouncements: {
+                  ...(preferences.seenAnnouncements || {}),
+                  financeForecastV1: true,
+                },
+              });
+            }}
+            onExploreFinance={() => {
+              setAnnouncementDismissed(true);
+              try {
+                localStorage.setItem("mono_seen_announcement_finance_v1", "1");
+              } catch {
+                // ignore
+              }
+              void updatePreferences({
+                seenAnnouncements: {
+                  ...(preferences.seenAnnouncements || {}),
+                  financeForecastV1: true,
+                },
+              });
+              setActiveView("finance");
+            }}
+          />
+        )}
 
       {/* AI Voice Companion */}
       {preferences.aiCompanionEnabled !== false && (

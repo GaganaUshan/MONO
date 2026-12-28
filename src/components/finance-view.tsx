@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
+  Compass,
   Download,
   List,
   Pencil,
@@ -28,9 +29,13 @@ import {
   DEFAULT_FINANCE_CATEGORIES,
   FINANCE_STATUS_LABELS,
   FinanceEntry,
+  FinanceEventBudget,
+  FinanceForecastItem,
+  FinancePlan,
   FinanceStatus,
   FinanceType,
 } from "@/types/mono";
+import { FinancePlannerTab } from "./finance-planner-tab";
 
 interface FinanceViewProps {
   entries: FinanceEntry[];
@@ -38,15 +43,21 @@ interface FinanceViewProps {
   currency: string;
   customCategories: string[];
   budgets: Record<string, number>;
+  plan?: FinancePlan;
+  forecasts: FinanceForecastItem[];
+  events: FinanceEventBudget[];
   onCreateEntry: (payload: Omit<FinanceEntry, "id" | "createdAt" | "updatedAt">) => Promise<void>;
   onUpdateEntry: (id: string, patch: Partial<FinanceEntry>) => Promise<void>;
   onDeleteEntry: (id: string) => Promise<void>;
   onUpdateCurrency: (currency: string) => Promise<void>;
   onUpdateCategories: (categories: string[]) => Promise<void>;
   onUpdateBudgets: (budgets: Record<string, number>) => Promise<void>;
+  onUpdatePlan: (plan: FinancePlan) => Promise<void>;
+  onUpdateForecasts: (items: FinanceForecastItem[]) => Promise<void>;
+  onUpdateEvents: (events: FinanceEventBudget[]) => Promise<void>;
 }
 
-type FinanceTab = "ledger" | "board" | "calendar" | "reports";
+type FinanceTab = "ledger" | "board" | "calendar" | "planner" | "reports";
 type ReportPeriod = "weekly" | "monthly" | "yearly";
 
 const CURRENCIES = ["LKR", "USD", "EUR", "GBP", "INR", "AUD", "CAD"] as const;
@@ -78,12 +89,18 @@ export function FinanceView({
   currency,
   customCategories,
   budgets,
+  plan,
+  forecasts,
+  events,
   onCreateEntry,
   onUpdateEntry,
   onDeleteEntry,
   onUpdateCurrency,
   onUpdateCategories,
   onUpdateBudgets,
+  onUpdatePlan,
+  onUpdateForecasts,
+  onUpdateEvents,
 }: FinanceViewProps) {
   const today = todayKey();
   const [tab, setTab] = useState<FinanceTab>("ledger");
@@ -532,6 +549,7 @@ export function FinanceView({
               { id: "ledger", label: "Ledger", icon: List },
               { id: "board", label: "Board", icon: Columns3 },
               { id: "calendar", label: "Calendar", icon: CalendarIcon },
+              { id: "planner", label: "Plans & Forecast", icon: Compass },
               { id: "reports", label: "Reports", icon: BarChart3 },
             ] as const
           ).map((t) => {
@@ -1341,7 +1359,24 @@ export function FinanceView({
         );
       })()}
 
-      {/* TAB 4: WEEKLY / MONTHLY / YEARLY REPORTS */}
+      {/* TAB 4: FINANCIAL PLANS, FUTURE FORECAST & EVENT BUDGETS */}
+      {tab === "planner" && (
+        <FinancePlannerTab
+          currency={currency}
+          monthExpense={kpi.monthExpense}
+          monthIncome={kpi.monthIncome}
+          categories={allCategories}
+          plan={plan}
+          forecasts={forecasts}
+          events={events}
+          onUpdatePlan={onUpdatePlan}
+          onUpdateForecasts={onUpdateForecasts}
+          onUpdateEvents={onUpdateEvents}
+          onCreateEntry={onCreateEntry}
+        />
+      )}
+
+      {/* TAB 5: WEEKLY / MONTHLY / YEARLY REPORTS */}
       {tab === "reports" && (
         <div style={{ display: "grid", gap: 16 }}>
           <div

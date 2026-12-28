@@ -63,6 +63,10 @@ const requestSchema = z.object({
           overdueBills: z.array(z.string().max(120)).max(5).default([]),
           topExpenseCategories: z.array(z.string().max(80)).max(5).default([]),
           budgetAlerts: z.array(z.string().max(120)).max(6).default([]),
+          plannedMonthlyIncome: z.number().default(0),
+          savingsTargetPercent: z.number().default(0),
+          upcomingForecastTotal: z.number().default(0),
+          eventBudgetsSummary: z.array(z.string().max(100)).max(4).default([]),
         })
         .optional(),
     })
@@ -155,10 +159,22 @@ Conflicts today: ${sched.conflicts.length ? sched.conflicts.join("; ") : "None"}
 
     const fin = body.context?.financeSummary;
     const financeBrief = fin
-      ? `Finance (${fin.currency}, this month): Income ${fin.monthIncome}, Expenses ${fin.monthExpense}, Net ${fin.netBalance} | To be Paid: ${fin.toBePaidTotal}, To be Received: ${fin.toBeReceivedTotal}
+      ? `Finance (${fin.currency}, this month): Income ${fin.monthIncome}, Expenses ${fin.monthExpense}, Net ${fin.netBalance} | To be Paid: ${fin.toBePaidTotal}, To be Received: ${fin.toBeReceivedTotal}${
+          fin.plannedMonthlyIncome > 0
+            ? ` | Plan: Income ${fin.plannedMonthlyIncome}, Savings Target ${fin.savingsTargetPercent}%`
+            : ""
+        }${
+          fin.upcomingForecastTotal > 0
+            ? ` | Planned Future Experiences/Forecast: ${fin.currency} ${fin.upcomingForecastTotal}`
+            : ""
+        }
 Top spending categories: ${fin.topExpenseCategories.length ? fin.topExpenseCategories.join(", ") : "None yet"}
 Overdue bills/receivables: ${fin.overdueBills.length ? fin.overdueBills.join("; ") : "None"}
-Budget warnings (>=80%): ${fin.budgetAlerts.length ? fin.budgetAlerts.join("; ") : "None"}`
+Budget warnings (>=80%): ${fin.budgetAlerts.length ? fin.budgetAlerts.join("; ") : "None"}${
+          fin.eventBudgetsSummary.length
+            ? `\nEvent budgets: ${fin.eventBudgetsSummary.join("; ")}`
+            : ""
+        }`
       : "Finance: No entries logged yet.";
 
     const systemInstruction = `${personaPrompt}

@@ -791,8 +791,24 @@ export function VoiceCompanion({
           `${b.cat} at ${b.pct}% (${currency} ${b.spent}/${b.limit})`
       );
 
+    const plan = preferences.financePlan;
+    const forecasts = (preferences.financeForecasts || []).filter(
+      (f) => !f.convertedToLedger
+    );
+    const activeEvents = preferences.financeEvents || [];
+    const upcomingForecastTotal = forecasts
+      .filter((f) => f.type === "expense")
+      .reduce((s, f) => s + f.estimatedAmount, 0);
+    const eventBudgetsSummary = activeEvents.slice(0, 3).map((ev) => {
+      const alloc = ev.items.reduce((s, i) => s + i.amount, 0);
+      return `${ev.title}: ${currency} ${alloc}/${ev.totalBudget}`;
+    });
+
     const financeSummary =
-      financeEntries.length > 0
+      financeEntries.length > 0 ||
+      Boolean(plan?.monthlyIncome) ||
+      forecasts.length > 0 ||
+      activeEvents.length > 0
         ? {
             currency,
             monthIncome,
@@ -803,6 +819,10 @@ export function VoiceCompanion({
             overdueBills: overdueBills.slice(0, 4),
             topExpenseCategories,
             budgetAlerts,
+            plannedMonthlyIncome: plan?.monthlyIncome || 0,
+            savingsTargetPercent: plan?.savingsTargetPercent || 0,
+            upcomingForecastTotal,
+            eventBudgetsSummary,
           }
         : undefined;
 
@@ -825,6 +845,9 @@ export function VoiceCompanion({
     financeEntries,
     preferences.financeCurrency,
     preferences.financeBudgets,
+    preferences.financePlan,
+    preferences.financeForecasts,
+    preferences.financeEvents,
   ]);
 
   const sendMessage = useCallback(

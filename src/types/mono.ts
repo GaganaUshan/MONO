@@ -84,6 +84,40 @@ export interface FinanceEntry {
   updatedAt?: string;
 }
 
+export interface FinancePlan {
+  monthlyIncome: number;
+  savingsTargetPercent: number; // e.g., 20 (%)
+  notes?: string;
+}
+
+export interface FinanceForecastItem {
+  id: string;
+  title: string;
+  type: FinanceType; // "expense" (future experience / cost) | "income" (expected windfall)
+  estimatedAmount: number;
+  targetMonth: string; // YYYY-MM
+  category: string;
+  notes?: string;
+  convertedToLedger?: boolean;
+}
+
+export interface FinanceEventLineItem {
+  id: string;
+  title: string;
+  amount: number;
+  paid: boolean;
+  loggedToLedger?: boolean;
+}
+
+export interface FinanceEventBudget {
+  id: string;
+  title: string;
+  date?: string | null; // Optional YYYY-MM-DD
+  totalBudget: number;
+  items: FinanceEventLineItem[];
+  createdAt: string;
+}
+
 export type NoteVibe = "note" | "poem" | "journal" | "quote" | "idea";
 export type NoteFont = "sans" | "serif" | "mono";
 
@@ -183,6 +217,10 @@ export interface UserPreferences {
   financeCategories?: string[];
   financeCurrency?: string;
   financeBudgets?: Record<string, number>;
+  financePlan?: FinancePlan;
+  financeForecasts?: FinanceForecastItem[];
+  financeEvents?: FinanceEventBudget[];
+  seenAnnouncements?: Record<string, boolean>;
   monthlyReflections?: Record<string, { reflection: string; nextGoals: string }>;
 }
 
