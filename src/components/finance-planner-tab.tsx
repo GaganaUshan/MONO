@@ -12,7 +12,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { todayKey } from "@/lib/date-utils";
+import { addDaysKey, todayKey } from "@/lib/date-utils";
 import {
   FinanceEntry,
   FinanceEventBudget,
@@ -74,11 +74,7 @@ export function FinancePlannerTab({
   const [fcTitle, setFcTitle] = useState("");
   const [fcType, setFcType] = useState<FinanceType>("expense");
   const [fcAmount, setFcAmount] = useState("");
-  const [fcMonth, setFcMonth] = useState(() => {
-    const d = new Date();
-    const next = new Date(d.getFullYear(), d.getMonth() + 1, 1);
-    return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
-  });
+  const [fcDate, setFcDate] = useState(() => addDaysKey(todayKey(), 30));
   const [fcCat, setFcCat] = useState(categories[0] || "Other");
   const [fcNotes, setFcNotes] = useState("");
 
@@ -122,7 +118,7 @@ export function FinancePlannerTab({
       title: fcTitle.trim().slice(0, 140),
       type: fcType,
       estimatedAmount: amt,
-      targetMonth: fcMonth || currentMonth,
+      targetMonth: fcDate || today,
       category: fcCat || "Other",
       notes: fcNotes.trim().slice(0, 300),
       convertedToLedger: false,
@@ -137,8 +133,11 @@ export function FinancePlannerTab({
   };
 
   const handleConvertForecast = async (item: FinanceForecastItem) => {
-    const entryDate =
-      item.targetMonth === currentMonth ? today : `${item.targetMonth}-01`;
+    const entryDate = /^\d{4}-\d{2}-\d{2}$/.test(item.targetMonth)
+      ? item.targetMonth
+      : item.targetMonth === currentMonth
+        ? today
+        : `${item.targetMonth}-01`;
     await onCreateEntry({
       title: item.title,
       type: item.type,
@@ -444,13 +443,16 @@ export function FinancePlannerTab({
               onChange={(e) => setFcAmount(e.target.value)}
               placeholder={`Est. ${currency}`}
             />
-            <input
-              type="month"
-              className="select-pill"
-              value={fcMonth}
-              onChange={(e) => setFcMonth(e.target.value)}
-              aria-label="Target month"
-            />
+            <label className="date-field-pill">
+              <CalendarIcon size={12} />
+              <span>Date</span>
+              <input
+                type="date"
+                value={fcDate}
+                onChange={(e) => setFcDate(e.target.value)}
+                aria-label="Target date"
+              />
+            </label>
             <select
               className="select-pill"
               value={fcCat}
