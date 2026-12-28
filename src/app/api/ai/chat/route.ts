@@ -200,13 +200,19 @@ Always respond with valid JSON matching this exact schema:
 {
   "reply": "Your crisp 1-2 sentence spoken reply (plain text, no markdown)",
   "suggestedTask": null,
-  "proposedPlan": null
+  "proposedPlan": null,
+  "suggestedFinance": null,
+  "suggestedNote": null
 }
 
 - If the user asks to add/schedule ONE task, set "suggestedTask" to:
   { "title": "Short title", "dueDate": "YYYY-MM-DD or null", "scheduledTime": "HH:MM or null", "priority": "low"|"medium"|"high"|"critical", "spaceId": "space id or null" }
 - If the user asks to plan their day or fit multiple items into free slots, set "proposedPlan" to an array of 2 to 4 task objects (same shape as suggestedTask) using their actual Free slots today, and keep "reply" brief so they can approve the visual plan card.
-- Otherwise leave both null.`;
+- If the user asks to log/record an expense, bill, or income, set "suggestedFinance" to:
+  { "title": "Short title", "type": "expense"|"income", "amount": 1500, "category": "Food|Transport|Bills & Utilities|Shopping|Health|Entertainment|Salary|Freelance|Savings|Other", "date": "YYYY-MM-DD or null", "status": "paid"|"received"|"to_be_paid"|"to_be_received" }
+- If the user asks to save a diary entry, poem, quote, or note, set "suggestedNote" to:
+  { "title": "Short title", "content": "The diary/poem/note text", "vibe": "journal"|"poem"|"note"|"quote"|"idea" }
+- Otherwise leave unused fields null.`;
 
     const contents = [
       ...body.history.map((m) => ({
@@ -237,7 +243,7 @@ Always respond with valid JSON matching this exact schema:
             contents,
             generationConfig: {
               temperature: 0.8,
-              maxOutputTokens: 220,
+              maxOutputTokens: 250,
               responseMimeType: "application/json",
             },
           }),
@@ -299,9 +305,26 @@ Always respond with valid JSON matching this exact schema:
       };
     };
 
+    type FinanceSuggestion = {
+      title: string;
+      type: "expense" | "income";
+      amount: number;
+      category: string;
+      date: string | null;
+      status: "paid" | "received" | "to_be_paid" | "to_be_received";
+    };
+
+    type NoteSuggestion = {
+      title: string;
+      content: string;
+      vibe: "journal" | "poem" | "note" | "quote" | "idea";
+    };
+
     let reply = rawText.trim();
     let suggestedTask: TaskSuggestion | null = null;
     let proposedPlan: TaskSuggestion[] | null = null;
+    let suggestedFinance: FinanceSuggestion | null = null;
+    let suggestedNote: NoteSuggestion | null = null;
 
     try {
       const cleaned = rawText
@@ -325,6 +348,19 @@ Always respond with valid JSON matching this exact schema:
           priority?: string;
           spaceId?: string | null;
         }> | null;
+        suggestedFinance?: {
+          title?: string;
+          type?: string;
+          amount?: number;
+          category?: string;
+          date?: string | null;
+          status?: string;
+        } | null;
+        suggestedNote?: {
+          title?: string;
+          content?: string;
+          vibe?: string;
+        } | null;
       };
       if (typeof parsed.reply === "string" && parsed.reply.trim()) {
         reply = parsed.reply.trim();
@@ -340,6 +376,64 @@ Always respond with valid JSON matching this exact schema:
         if (items.length > 0) {
           proposedPlan = items;
         }
+      }
+      if (
+        parsed.suggestedFinance &&
+        typeof parsed.suggestedFinance.title === "string" &&
+        parsed.suggestedFinance.title.trim() &&
+        typeof parsed.suggestedFinance.amount === "number" &&
+        Number.isFinite(parsed.suggestedFinance.amount) &&
+        parsed.suggestedFinance.amount >= 0
+      ) {
+        const fType =
+          parsed.suggestedFinance.type === "income" ? "income" : "expense";
+        const validStatuses = ["paid", "received", "to_be_paid", "to_be_received"];
+        const fStatus = validStatuses.includes(
+          String(parsed.suggestedFinance.status)
+        )
+          ? (parsed.suggestedFinance.status as FinanceSuggestion["status"])
+          : fType === "income"
+            ? "received"
+            : "paid";
+        suggestedFinance = {
+          title: parsed.suggestedFinance.title.trim().slice(0, 160),
+          type: fType,
+          amount: parsed.suggestedFinance.amount,
+          category:
+            typeof parsed.suggestedFinance.category === "string" &&
+            parsed.suggestedFinance.category.trim()
+              ? parsed.suggestedFinance.category.trim().slice(0, 60)
+              : "Other",
+          date:
+            typeof parsed.suggestedFinance.date === "string" &&
+            /^\d{4}-\d{2}-\d{2}$/.test(parsed.suggestedFinance.date)
+              ? parsed.suggestedFinance.date
+              : null,
+          status: fStatus,
+        };
+      }
+      if (
+        parsed.suggestedNote &&
+        typeof parsed.suggestedNote.content === "string" &&
+        parsed.suggestedNote.content.trim()
+      ) {
+        const validVibes = ["journal", "poem", "note", "quote", "idea"];
+        const vibe = validVibes.includes(String(parsed.suggestedNote.vibe))
+          ? (parsed.suggestedNote.vibe as NoteSuggestion["vibe"])
+          : "journal";
+        suggestedNote = {
+          title:
+            typeof parsed.suggestedNote.title === "string" &&
+            parsed.suggestedNote.title.trim()
+              ? parsed.suggestedNote.title.trim().slice(0, 200)
+              : new Date().toLocaleDateString("en-US", {
+                  month: "long",
+                  day: "numeric",
+                  year: "numeric",
+                }),
+          content: parsed.suggestedNote.content.trim().slice(0, 5000),
+          vibe,
+        };
       }
     } catch {
       // Fallback: use raw text directly if model returned plain text
@@ -381,6 +475,8 @@ Always respond with valid JSON matching this exact schema:
       reply,
       suggestedTask,
       proposedPlan,
+      suggestedFinance,
+      suggestedNote,
       audioBase64,
       audioMimeType,
     });

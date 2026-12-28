@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { isTaskOverdue, todayKey } from "@/lib/date-utils";
-import { FinanceEntry, Space, Task, TaskPriority, UserPreferences } from "@/types/mono";
+import { FinanceEntry, NoteVibe, Space, Task, TaskPriority, UserPreferences } from "@/types/mono";
 
 export function MinoFaceIcon({ size = 22 }: { size?: number }) {
   return (
@@ -91,6 +91,21 @@ interface SuggestedTask {
   spaceId: string | null;
 }
 
+interface SuggestedFinance {
+  title: string;
+  type: "expense" | "income";
+  amount: number;
+  category: string;
+  date: string | null;
+  status: "paid" | "received" | "to_be_paid" | "to_be_received";
+}
+
+interface SuggestedNote {
+  title: string;
+  content: string;
+  vibe: NoteVibe;
+}
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -99,6 +114,10 @@ interface ChatMessage {
   taskAdded?: boolean;
   proposedPlan?: SuggestedTask[] | null;
   planApproved?: boolean;
+  suggestedFinance?: SuggestedFinance | null;
+  financeAdded?: boolean;
+  suggestedNote?: SuggestedNote | null;
+  noteAdded?: boolean;
 }
 
 interface VoiceCompanionProps {
@@ -116,6 +135,14 @@ interface VoiceCompanionProps {
     priority: TaskPriority;
     dueDate: string | null;
     scheduledTime?: string | null;
+  }) => Promise<void>;
+  onAddFinance?: (
+    payload: Omit<FinanceEntry, "id" | "createdAt" | "updatedAt">
+  ) => Promise<void>;
+  onAddNote?: (payload: {
+    title: string;
+    content: string;
+    vibe: NoteVibe;
   }) => Promise<void>;
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
 }
@@ -234,6 +261,8 @@ export function VoiceCompanion({
   autoOpen,
   openSignal,
   onAddTask,
+  onAddFinance,
+  onAddNote,
   onUpdatePreferences,
 }: VoiceCompanionProps) {
   // Mino has one signature brand, voice & personality across MONO
@@ -895,6 +924,8 @@ export function VoiceCompanion({
           reply?: string;
           suggestedTask?: SuggestedTask | null;
           proposedPlan?: SuggestedTask[] | null;
+          suggestedFinance?: SuggestedFinance | null;
+          suggestedNote?: SuggestedNote | null;
           audioBase64?: string | null;
           audioMimeType?: string | null;
           error?: string;
@@ -913,6 +944,8 @@ export function VoiceCompanion({
             Array.isArray(data.proposedPlan) && data.proposedPlan.length > 0
               ? data.proposedPlan
               : null,
+          suggestedFinance: data.suggestedFinance || null,
+          suggestedNote: data.suggestedNote || null,
         };
         setMessages((prev) => [...prev, assistantMsg]);
         setThinking(false);
@@ -1437,6 +1470,35 @@ export function VoiceCompanion({
     );
   };
 
+  const handleConfirmSuggestedFinance = async (msg: ChatMessage) => {
+    if (!msg.suggestedFinance || msg.financeAdded || !onAddFinance) return;
+    await onAddFinance({
+      title: msg.suggestedFinance.title,
+      type: msg.suggestedFinance.type,
+      amount: msg.suggestedFinance.amount,
+      category: msg.suggestedFinance.category || "Other",
+      date: msg.suggestedFinance.date || todayKey(),
+      status: msg.suggestedFinance.status,
+      recurring: "none",
+      notes: "Logged via Mino",
+    });
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, financeAdded: true } : m))
+    );
+  };
+
+  const handleConfirmSuggestedNote = async (msg: ChatMessage) => {
+    if (!msg.suggestedNote || msg.noteAdded || !onAddNote) return;
+    await onAddNote({
+      title: msg.suggestedNote.title,
+      content: msg.suggestedNote.content,
+      vibe: msg.suggestedNote.vibe,
+    });
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, noteAdded: true } : m))
+    );
+  };
+
   return (
     <>
       {/* Floating Voice Companion Orb */}
@@ -1574,6 +1636,60 @@ export function VoiceCompanion({
                     </button>
                   </div>
                 )}
+
+              {lastAssistant?.suggestedFinance && onAddFinance && (
+                <div className="ai-suggested-task" style={{ marginTop: 2 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong style={{ fontSize: 12, display: "block" }}>
+                      {lastAssistant.suggestedFinance.title}
+                    </strong>
+                    <span className="muted" style={{ fontSize: 10.5 }}>
+                      {preferences.financeCurrency || "LKR"}{" "}
+                      {lastAssistant.suggestedFinance.amount.toLocaleString()} ·{" "}
+                      {lastAssistant.suggestedFinance.category}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={
+                      lastAssistant.financeAdded
+                        ? "btn-secondary"
+                        : "btn-primary-sm"
+                    }
+                    style={{ padding: "4px 9px", fontSize: 11 }}
+                    disabled={lastAssistant.financeAdded}
+                    onClick={() => handleConfirmSuggestedFinance(lastAssistant)}
+                  >
+                    {lastAssistant.financeAdded ? "Logged ✓" : "+ Log"}
+                  </button>
+                </div>
+              )}
+
+              {lastAssistant?.suggestedNote && onAddNote && (
+                <div className="ai-suggested-task" style={{ marginTop: 2 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong style={{ fontSize: 12, display: "block" }}>
+                      {lastAssistant.suggestedNote.title}
+                    </strong>
+                    <span className="muted" style={{ fontSize: 10.5 }}>
+                      Diary ({lastAssistant.suggestedNote.vibe})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={
+                      lastAssistant.noteAdded
+                        ? "btn-secondary"
+                        : "btn-primary-sm"
+                    }
+                    style={{ padding: "4px 9px", fontSize: 11 }}
+                    disabled={lastAssistant.noteAdded}
+                    onClick={() => handleConfirmSuggestedNote(lastAssistant)}
+                  >
+                    {lastAssistant.noteAdded ? "Saved ✓" : "+ Save"}
+                  </button>
+                </div>
+              )}
 
               <div className="ai-popup-actions">
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1931,6 +2047,87 @@ export function VoiceCompanion({
                             </div>
                           ))}
                         </div>
+                      </div>
+                    )}
+
+                    {m.suggestedFinance && onAddFinance && (
+                      <div className="ai-suggested-task">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <strong style={{ fontSize: 12.5, display: "block" }}>
+                            {m.suggestedFinance.title}
+                          </strong>
+                          <span className="muted" style={{ fontSize: 11 }}>
+                            {m.suggestedFinance.type === "income" ? "+" : "-"}
+                            {preferences.financeCurrency || "LKR"}{" "}
+                            {m.suggestedFinance.amount.toLocaleString()} ·{" "}
+                            {m.suggestedFinance.category} ·{" "}
+                            {m.suggestedFinance.date || "Today"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className={
+                            m.financeAdded ? "btn-secondary" : "btn-primary-sm"
+                          }
+                          style={{ padding: "5px 10px", fontSize: 11.5 }}
+                          disabled={m.financeAdded}
+                          onClick={() => handleConfirmSuggestedFinance(m)}
+                        >
+                          {m.financeAdded ? (
+                            <>
+                              <Check size={12} />
+                              Logged
+                            </>
+                          ) : (
+                            <>
+                              <Plus size={12} />
+                              Log {m.suggestedFinance.type}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {m.suggestedNote && onAddNote && (
+                      <div className="ai-suggested-task">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <strong style={{ fontSize: 12.5, display: "block" }}>
+                            {m.suggestedNote.title}
+                          </strong>
+                          <span
+                            className="muted"
+                            style={{
+                              fontSize: 11,
+                              display: "block",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {m.suggestedNote.vibe} · {m.suggestedNote.content}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className={
+                            m.noteAdded ? "btn-secondary" : "btn-primary-sm"
+                          }
+                          style={{ padding: "5px 10px", fontSize: 11.5 }}
+                          disabled={m.noteAdded}
+                          onClick={() => handleConfirmSuggestedNote(m)}
+                        >
+                          {m.noteAdded ? (
+                            <>
+                              <Check size={12} />
+                              Saved
+                            </>
+                          ) : (
+                            <>
+                              <Plus size={12} />
+                              Save to Diary
+                            </>
+                          )}
+                        </button>
                       </div>
                     )}
                   </div>

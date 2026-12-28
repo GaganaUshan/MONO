@@ -16,6 +16,7 @@ import {
   Calendar,
   Camera,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   HelpCircle,
@@ -110,6 +111,7 @@ export function SettingsView({
     preferences.aiUserNickname || ""
   );
   const [nicknameSaved, setNicknameSaved] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1655,6 +1657,41 @@ export function SettingsView({
               Replay Welcome Setup
             </button>
           )}
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={exportingBackup}
+            onClick={async () => {
+              setExportingBackup(true);
+              try {
+                const token = await user.getIdToken();
+                const res = await fetch("/api/backup/export", {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: "no-store",
+                });
+                if (!res.ok) throw new Error("Backup export failed.");
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `mono-backup-${new Date()
+                  .toISOString()
+                  .slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                onAfterCalendarSync("Full MONO backup downloaded.");
+              } catch (err) {
+                setGoogleError(
+                  err instanceof Error ? err.message : "Could not export backup."
+                );
+              } finally {
+                setExportingBackup(false);
+              }
+            }}
+          >
+            <Download size={14} />
+            {exportingBackup ? "Exporting…" : "Download My Backup (JSON)"}
+          </button>
         </div>
       </div>
     </div>

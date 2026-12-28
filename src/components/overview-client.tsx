@@ -2814,6 +2814,34 @@ export function OverviewClient() {
               showToast("error", formatFirebaseError(err));
             }
           }}
+          onAddFinance={handleCreateFinanceEntry}
+          onAddNote={async ({ title, content, vibe }) => {
+            if (!user) return;
+            try {
+              const token = await user.getIdToken();
+              const res = await fetch("/api/notes", {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  title,
+                  content,
+                  vibe,
+                  font: vibe === "poem" || vibe === "journal" ? "serif" : "sans",
+                  pinned: false,
+                }),
+              });
+              if (!res.ok) throw new Error("Could not save to Diary.");
+              showToast("success", `Saved "${title}" to Diary & Notes.`);
+            } catch (err) {
+              showToast(
+                "error",
+                err instanceof Error ? err.message : "Could not save to Diary."
+              );
+            }
+          }}
           onUpdatePreferences={updatePreferences}
         />
       )}
