@@ -156,12 +156,13 @@ const QUICK_PROMPTS = [
 
 // Flexible wake-word matcher: triggers on "Hey", "Hey Mino" (and phonetic variants), or "Mino"
 const WAKE_WORD_REGEX =
-  /^\s*(?:hey|hi|hello|okay|ok)\b(?:\s+(?:mino|meno|meeno|minow|minnow|minou|meano|me\s*know|mono|mina|mini|nino|neeno|vino|reno|dino|mean))?[,.!\s]*|\b(?:hey|hi)\s+(?:mino|meno|meeno|minow|minnow|me\s*know|mono|mina|mini|nino|vino)\b[,.!\s]*|\bmino\b[,.!\s]*/i;
+  /^\s*(?:hey|hi|hello|okay|ok)\b(?:\s+(?:mino|meno|meeno|minow|minnow|minou|minu|meenu|meano|me\s*know|me\s*no|mean\s*o|mono|mina|mini|nino|neeno|vino|bino|reno|dino|mean))?[,.!\s]*|\b(?:hey|hi)\s+(?:mino|meno|meeno|minow|minnow|minu|meenu|me\s*know|me\s*no|mono|mina|mini|nino|vino|bino)\b[,.!\s]*|\b(?:mino|meeno|minu|meenu)\b[,.!\s]*/i;
 
 interface BrowserSpeechRecognition {
   lang: string;
   interimResults: boolean;
   continuous: boolean;
+  onstart?: (() => void) | null;
   onresult:
     | ((event: {
         resultIndex?: number;
@@ -298,6 +299,25 @@ export function VoiceCompanion({
   const micGrantedRef = useRef(false);
   const endSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startActiveMicRef = useRef<() => void>(() => {});
+  const sendMessageRef = useRef<(rawText: string) => void>(() => {});
+  const speakTextRef = useRef<
+    (
+      msgId: string,
+      text: string,
+      options?: {
+        forceInstant?: boolean;
+        preloadedBlob?: Blob | null;
+        onDone?: () => void;
+      }
+    ) => void
+  >(() => {});
+  const latestMetaRef = useRef({
+    persona: "girl" as const,
+    firstName: "there",
+    autoSpeak: true,
+  });
+  latestMetaRef.current = { persona, firstName, autoSpeak };
+  const [wakeBlockedReason, setWakeBlockedReason] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUnlockedRef = useRef(false);
   const audioUrlRef = useRef<string | null>(null);
@@ -1187,6 +1207,14 @@ export function VoiceCompanion({
     startActiveMicRef.current = startActiveMic;
   }, [startActiveMic]);
 
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  }, [sendMessage]);
+
+  useEffect(() => {
+    speakTextRef.current = speakText;
+  }, [speakText]);
+
   const handlePauseConversation = () => {
     clearMicTimers();
     stopSpeaking();
@@ -1254,6 +1282,7 @@ export function VoiceCompanion({
     let cancelled = false;
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
     let retryDelayMs = 500;
+    let lastStartedAt = 0;
 
     const isSurfaceVisible = () =>
       document.visibilityState === "visible" ||
@@ -1277,6 +1306,7 @@ export function VoiceCompanion({
       const prevWake = wakeRecRef.current;
       wakeRecRef.current = null;
       if (prevWake) {
+        prevWake.onstart = null;
         prevWake.onresult = null;
         prevWake.onerror = null;
         prevWake.onend = null;
@@ -1292,6 +1322,14 @@ export function VoiceCompanion({
       rec.interimResults = true;
       rec.continuous = true;
 
+      rec.onstart = () => {
+        if (cancelled || wakeRecRef.current !== rec) return;
+        lastStartedAt = Date.now();
+        retryDelayMs = 500;
+        setWakeBlockedReason("");
+        setWakeActive(true);
+      };
+
       rec.onresult = (event) => {
         if (cancelled || wakeRecRef.current !== rec) return;
         retryDelayMs = 500;
@@ -1301,6 +1339,11 @@ export function VoiceCompanion({
           const match = transcript.match(WAKE_WORD_REGEX);
           if (match) {
             cancelled = true;
+            rec.onstart = null;
+            rec.onresult = null;
+            rec.onerror = null;
+            rec.onend = null;
+            if (wakeRecRef.current === rec) wakeRecRef.current = null;
             try {
               rec.stop();
             } catch {
@@ -1318,25 +1361,26 @@ export function VoiceCompanion({
               .slice((match.index || 0) + match[0].length)
               .trim();
 
+            const meta = latestMetaRef.current;
             if (afterWake.length >= 5 && event.results[i]?.isFinal) {
-              sendMessage(afterWake);
+              sendMessageRef.current(afterWake);
             } else {
               // Instant (< 0.5s) greeting by first name, then immediately listen for their reply
-              const greeting = pickWakeGreeting(persona, firstName);
+              const greeting = pickWakeGreeting(meta.persona, meta.firstName);
               const greetMsg: ChatMessage = {
                 id: `w_${Date.now()}`,
                 role: "assistant",
                 text: greeting,
               };
               setMessages((prev) => [...prev, greetMsg]);
-              if (autoSpeak) {
-                speakText(greetMsg.id, greeting, {
+              if (meta.autoSpeak) {
+                speakTextRef.current(greetMsg.id, greeting, {
                   onDone: () => {
-                    startActiveMic();
+                    startActiveMicRef.current();
                   },
                 });
               } else {
-                startActiveMic();
+                startActiveMicRef.current();
               }
             }
             return;
@@ -1349,7 +1393,11 @@ export function VoiceCompanion({
         if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
           cancelled = true;
           setWakeActive(false);
+          setWakeBlockedReason("Microphone blocked in browser permissions");
           return;
+        }
+        if (ev?.error === "audio-capture") {
+          setWakeBlockedReason("No microphone detected — check Windows mic settings");
         }
         // Transient errors ("no-speech", "aborted", "network", "audio-capture"):
         // keep alive with gentle backoff instead of dying silently
@@ -1360,6 +1408,7 @@ export function VoiceCompanion({
 
       rec.onend = () => {
         if (wakeRecRef.current !== rec) return;
+        wakeRecRef.current = null;
         setWakeActive(false);
         if (!cancelled) {
           scheduleRestart(450);
@@ -1369,7 +1418,6 @@ export function VoiceCompanion({
       wakeRecRef.current = rec;
       try {
         rec.start();
-        setWakeActive(true);
       } catch {
         if (wakeRecRef.current === rec) wakeRecRef.current = null;
         setWakeActive(false);
@@ -1382,10 +1430,17 @@ export function VoiceCompanion({
     // after closing Mino before re-arming the wake-word recognizer.
     scheduleRestart(350);
 
-    // Watchdog: on Android PWA or Desktop PiP, SpeechRecognition can silently stall after a few seconds;
-    // re-arm automatically every 6s if it stopped while MONO or the popped-out Mino window is visible.
+    // Watchdog:
+    // 1. Re-arms every 6s if SpeechRecognition stopped while visible.
+    // 2. Proactively refreshes Desktop Chrome's continuous stream every 45s so Google's
+    //    60-second silent cloud timeout never leaves "Hey Mino" silently deaf on PC!
     const watchdog = setInterval(() => {
-      if (!cancelled && !wakeActiveRef.current && isSurfaceVisible()) {
+      if (cancelled || !isSurfaceVisible()) return;
+      const staleOnDesktop =
+        wakeActiveRef.current &&
+        lastStartedAt > 0 &&
+        Date.now() - lastStartedAt >= 45_000;
+      if (!wakeActiveRef.current || staleOnDesktop) {
         startWakeListener();
       }
     }, 6000);
@@ -1394,26 +1449,27 @@ export function VoiceCompanion({
       cancelled = true;
       if (restartTimer) clearTimeout(restartTimer);
       clearInterval(watchdog);
-      try {
-        wakeRecRef.current?.stop();
-      } catch {
-        // ignore
+      const curr = wakeRecRef.current;
+      wakeRecRef.current = null;
+      if (curr) {
+        curr.onstart = null;
+        curr.onresult = null;
+        curr.onerror = null;
+        curr.onend = null;
+        try {
+          curr.stop();
+        } catch {
+          // ignore
+        }
       }
       setWakeActive(false);
     };
   }, [
-    autoSpeak,
-    ensureMicPermission,
-    firstName,
     listening,
     open,
-    persona,
     pipContainer,
-    sendMessage,
     speakingId,
     speechSupported,
-    speakText,
-    startActiveMic,
     thinking,
     voiceEpoch,
     wakeWordEnabled,
@@ -1513,9 +1569,11 @@ export function VoiceCompanion({
           }}
           aria-label={`Open ${companionName} voice companion`}
           title={
-            wakeActive
-              ? `Say "Hey ${companionName}" or click to open`
-              : `Talk to ${companionName}`
+            wakeBlockedReason
+              ? wakeBlockedReason
+              : wakeActive
+                ? `Listening for "Hey ${companionName}" — or click to open`
+                : `Talk to ${companionName}`
           }
         >
           <MinoFaceIcon size={24} />
