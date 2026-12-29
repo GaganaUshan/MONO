@@ -479,16 +479,20 @@ export function FinanceView({
   }, [entries, reportPeriod, reportMonth, reportYear, today]);
 
   const handleExportCsv = () => {
+    const csvCell = (val: string) => {
+      const safe = /^[=+\-@]/.test(val) ? `'${val}` : val;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const header = ["Date", "Title", "Type", "Category", "Amount", "Currency", "Status", "Notes"];
     const rows = reportData.entries.map((e) => [
       e.date,
-      `"${e.title.replace(/"/g, '""')}"`,
+      csvCell(e.title),
       e.type,
-      `"${e.category.replace(/"/g, '""')}"`,
+      csvCell(e.category),
       String(e.amount),
       currency,
       FINANCE_STATUS_LABELS[getEffectiveFinanceStatus(e, today)],
-      `"${(e.notes || "").replace(/"/g, '""')}"`,
+      csvCell(e.notes || ""),
     ]);
     const csv = [header.join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -1113,7 +1117,15 @@ export function FinanceView({
                   setDropCol(null);
                   setDragId(null);
                   if (id) {
-                    await onUpdateEntry(id, { status: col.id });
+                    const target = entries.find((item) => item.id === id);
+                    const needsReschedule =
+                      target &&
+                      (col.id === "to_be_paid" || col.id === "to_be_received") &&
+                      target.date < today;
+                    await onUpdateEntry(id, {
+                      status: col.id,
+                      ...(needsReschedule ? { date: today } : {}),
+                    });
                   }
                 }}
               >

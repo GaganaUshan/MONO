@@ -42,6 +42,7 @@ interface NotesInboxViewProps {
   onDeleteTask: (task: Task) => void;
   onConvertNoteToTask: (title: string, notes: string) => Promise<void>;
   onToast: (type: "success" | "error", text: string) => void;
+  refreshKey?: number;
 }
 
 const VIBES: Array<{ id: NoteVibe; label: string }> = [
@@ -86,6 +87,7 @@ export function NotesInboxView({
   onDeleteTask,
   onConvertNoteToTask,
   onToast,
+  refreshKey = 0,
 }: NotesInboxViewProps) {
   const today = todayKey();
   const tomorrow = addDaysKey(today, 1);
@@ -141,7 +143,7 @@ export function NotesInboxView({
   useEffect(() => {
     loadNotes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, refreshKey]);
 
   const activeNote = useMemo(
     () => notes.find((n) => n.id === selectedId) || null,

@@ -159,6 +159,7 @@ export function OverviewClient() {
   });
   const [autoOpenMino, setAutoOpenMino] = useState(false);
   const [minoOpenSignal, setMinoOpenSignal] = useState(0);
+  const [notesRefreshKey, setNotesRefreshKey] = useState(0);
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
   const [mobileAddTime, setMobileAddTime] = useState("");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -1874,6 +1875,7 @@ export function OverviewClient() {
               }
             }}
             onToast={showToast}
+            refreshKey={notesRefreshKey}
           />
         )}
 
@@ -2834,6 +2836,7 @@ export function OverviewClient() {
                 }),
               });
               if (!res.ok) throw new Error("Could not save to Diary.");
+              setNotesRefreshKey((n) => n + 1);
               showToast("success", `Saved "${title}" to Diary & Notes.`);
             } catch (err) {
               showToast(

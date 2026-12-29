@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   ArrowRightCircle,
   Calendar as CalendarIcon,
@@ -69,6 +69,15 @@ export function FinancePlannerTab({
     String(plan?.savingsTargetPercent ?? 20)
   );
   const [planSavedMsg, setPlanSavedMsg] = useState(false);
+
+  useEffect(() => {
+    if (plan?.monthlyIncome !== undefined) {
+      setPlanIncome(plan.monthlyIncome ? String(plan.monthlyIncome) : "");
+    }
+    if (plan?.savingsTargetPercent !== undefined) {
+      setPlanSavePct(String(plan.savingsTargetPercent));
+    }
+  }, [plan?.monthlyIncome, plan?.savingsTargetPercent]);
 
   // 2. Future Experience / Forecast form state
   const [fcTitle, setFcTitle] = useState("");
