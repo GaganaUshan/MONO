@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyFirebaseIdToken } from "@/lib/server/firebase-admin";
+import { synthesizeFishAudioSpeech } from "@/lib/server/fish-audio-tts";
 import { synthesizeElevenLabsSpeech } from "@/lib/server/elevenlabs-tts";
 import { synthesizeGeminiSpeech } from "@/lib/server/gemini-tts";
 
@@ -439,22 +440,36 @@ Always respond with valid JSON matching this exact schema:
       // Fallback: use raw text directly if model returned plain text
     }
 
-    // When voice mode is active, synthesize ElevenLabs Flash v2.5 (~250ms) in the same
+    // When voice mode is active, synthesize Fish Audio (E-girl, s2.1-pro-free) in the same
     // server round-trip to eliminate an extra HTTP + JWT hop!
     let audioBase64: string | null = null;
     let audioMimeType: string | null = null;
     if (body.withAudio && reply) {
-      const elevenKey = (process.env.ELEVENLABS_API_KEY || "").trim();
-      if (elevenKey) {
-        const el = await synthesizeElevenLabsSpeech({
-          apiKey: elevenKey,
+      const fishKey = (process.env.FISH_AUDIO_API_KEY || "").trim();
+      if (fishKey) {
+        const fish = await synthesizeFishAudioSpeech({
+          apiKey: fishKey,
           text: reply,
-          persona: "girl",
-          timeoutMs: 4500,
+          timeoutMs: 5000,
         });
-        if (el) {
-          audioBase64 = el.audioBuffer.toString("base64");
-          audioMimeType = el.mimeType;
+        if (fish) {
+          audioBase64 = fish.audioBuffer.toString("base64");
+          audioMimeType = fish.mimeType;
+        }
+      }
+      if (!audioBase64) {
+        const elevenKey = (process.env.ELEVENLABS_API_KEY || "").trim();
+        if (elevenKey) {
+          const el = await synthesizeElevenLabsSpeech({
+            apiKey: elevenKey,
+            text: reply,
+            persona: "girl",
+            timeoutMs: 4500,
+          });
+          if (el) {
+            audioBase64 = el.audioBuffer.toString("base64");
+            audioMimeType = el.mimeType;
+          }
         }
       }
       if (!audioBase64) {

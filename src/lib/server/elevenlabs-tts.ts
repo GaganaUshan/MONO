@@ -11,6 +11,8 @@ const MINO_VOICE_SETTINGS = {
   use_speaker_boost: true,
 };
 
+let elevenCooldownUntil = 0;
+
 export async function synthesizeElevenLabsSpeech(params: {
   apiKey: string;
   text: string;
@@ -18,6 +20,7 @@ export async function synthesizeElevenLabsSpeech(params: {
   timeoutMs?: number;
 }): Promise<{ audioBuffer: Buffer; mimeType: string } | null> {
   const { apiKey, text, timeoutMs = 5500 } = params;
+  if (!apiKey || Date.now() < elevenCooldownUntil) return null;
   const voiceId = MINO_VOICE_ID;
   const voiceSettings = MINO_VOICE_SETTINGS;
 
@@ -43,7 +46,13 @@ export async function synthesizeElevenLabsSpeech(params: {
       }
     );
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 402 || res.status === 429) {
+        // Skip ElevenLabs for 15 minutes when monthly free quota is exhausted
+        elevenCooldownUntil = Date.now() + 15 * 60 * 1000;
+      }
+      return null;
+    }
 
     const arrayBuf = await res.arrayBuffer();
     if (!arrayBuf || arrayBuf.byteLength < 128) return null;

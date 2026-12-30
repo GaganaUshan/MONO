@@ -1587,7 +1587,7 @@ export function SettingsView({
                 }
                 onClick={() => onUpdatePreferences({ aiVoiceSpeed: "natural" })}
               >
-                Studio Human Voice (ElevenLabs)
+                Studio Human Voice (Fish Audio)
               </button>
               <button
                 type="button"
