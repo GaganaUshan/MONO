@@ -1,6 +1,6 @@
 // Fish Audio TTS for Mino's signature voice:
-// "E-girl" (2.1M uses — "A cute e-girl to chat with you.")
-const MINO_FISH_VOICE_ID = "98655a12fa944e26b274c535e5e03842";
+// "MEGAN SKIENDEL" (bright, energetic, confident young female voice)
+const MINO_FISH_VOICE_ID = "fb43143e46f44cc6ad7d06230215bab6";
 const MINO_FISH_MODEL = "s2.1-pro-free";
 
 let fishCooldownUntil = 0;
